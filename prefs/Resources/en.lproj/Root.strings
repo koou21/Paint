@@ -1,0 +1,53 @@
+"GENERAL" = "General";
+"GENERAL_FOOTER" = "Automatically transforms app icons into iOS 18-style Dark or Tinted icons without needing SnowBoard or icon packs.";
+"ENABLE_TWEAK" = "Enable Paint";
+"ICON_MODE" = "Icon Style";
+"MODE_DARK" = "Dark Mode (iOS 18 Style)";
+"MODE_TINTED" = "Tinted (iOS 18 Style)";
+"MODE_DIMMED" = "Dimmed (Original Colors)";
+
+"TINT_SECTION" = "Tinted Mode Color";
+"TINT_FOOTER" = "Pick a preset color or move the Red/Green/Blue sliders to tint every icon in real time.";
+"COLOR_PRESET" = "Color Preset";
+"PRESET_CUSTOM" = "Custom RGB Sliders";
+"PRESET_IOS_BLUE" = "iOS Blue";
+"PRESET_SKY_CYAN" = "Sky Cyan";
+"PRESET_MINT" = "Mint";
+"PRESET_EMERALD" = "Emerald Green";
+"PRESET_PURPLE" = "Purple";
+"PRESET_ROSE_PINK" = "Rose Pink";
+"PRESET_CRIMSON" = "Crimson Red";
+"PRESET_AMBER" = "Amber Orange";
+"PRESET_GOLD" = "Gold";
+"PRESET_SILVER" = "Monochrome Silver";
+"SLIDER_RED" = "Red";
+"SLIDER_GREEN" = "Green";
+"SLIDER_BLUE" = "Blue";
+"TINT_STRENGTH" = "Tint Strength";
+
+"DARK_SECTION" = "Dark Mode Tuning";
+"DARK_FOOTER" = "Fine-tune how Paint adapts dark tiles, colored backgrounds, and complex game artwork.";
+"DARKEN_COMPLEX" = "Darken Complex / Game Icons";
+"SUBTLE_BRAND_GLOW" = "Subtle App Color Glow on Dark Tiles";
+"DARKNESS_INTENSITY" = "Darkness Intensity";
+
+"SCOPE_SECTION" = "Scope";
+"SCOPE_FOOTER" = "Choose whether Paint also themes the dynamic Calendar & Clock icons and Spotlight / App Switcher icons.";
+"THEME_LIVE_ICONS" = "Theme Live Calendar & Clock";
+"THEME_SYSTEM_SURFACES" = "Apply to Spotlight & App Switcher";
+
+"ACTIONS" = "Actions";
+"ACTIONS_FOOTER" = "Most changes apply immediately to the Home Screen. Respring if App Switcher or folder thumbnails keep old cached icons.";
+"APPLY_LIVE" = "Reload Icons Now";
+"RESPRING" = "Apply & Respring";
+"RESPRING_SHORT" = "Respring";
+"RESET_DEFAULTS" = "Reset to Defaults";
+
+"PREVIEW_DISABLED" = "Paint Disabled (Original Icons)";
+"PREVIEW_DARK" = "Live Preview — Dark Mode (iOS 18)";
+"PREVIEW_TINTED" = "Live Preview — Tinted Mode (iOS 18)";
+"PREVIEW_DIMMED" = "Live Preview — Dimmed Icons";
+"RESET_CONFIRM_TITLE" = "Reset Settings";
+"RESET_CONFIRM_MSG" = "Restore all Paint settings to their defaults?";
+"CANCEL" = "Cancel";
+"RESET_ACTION" = "Reset";

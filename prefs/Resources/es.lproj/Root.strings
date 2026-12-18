@@ -1,0 +1,53 @@
+"GENERAL" = "General";
+"GENERAL_FOOTER" = "Transforma automáticamente los iconos de apps en Modo Oscuro o Teñido (estilo iOS 18+) sin SnowBoard ni paquetes de iconos.";
+"ENABLE_TWEAK" = "Activar Paint";
+"ICON_MODE" = "Estilo de Iconos";
+"MODE_DARK" = "Modo Oscuro (Estilo iOS 18)";
+"MODE_TINTED" = "Teñido (Estilo iOS 18)";
+"MODE_DIMMED" = "Atenuado (Colores Originales)";
+
+"TINT_SECTION" = "Color del Modo Teñido";
+"TINT_FOOTER" = "Elige un color predefinido o mueve los deslizadores Rojo/Verde/Azul para teñir los iconos al instante.";
+"COLOR_PRESET" = "Color Predefinido";
+"PRESET_CUSTOM" = "Personalizado (RGB)";
+"PRESET_IOS_BLUE" = "Azul iOS";
+"PRESET_SKY_CYAN" = "Cian Cielo";
+"PRESET_MINT" = "Menta";
+"PRESET_EMERALD" = "Verde Esmeralda";
+"PRESET_PURPLE" = "Morado";
+"PRESET_ROSE_PINK" = "Rosa";
+"PRESET_CRIMSON" = "Rojo Carmesí";
+"PRESET_AMBER" = "Naranja Ámbar";
+"PRESET_GOLD" = "Dorado";
+"PRESET_SILVER" = "Plata Monocromo";
+"SLIDER_RED" = "Rojo";
+"SLIDER_GREEN" = "Verde";
+"SLIDER_BLUE" = "Azul";
+"TINT_STRENGTH" = "Intensidad del Tinte";
+
+"DARK_SECTION" = "Ajustes de Modo Oscuro";
+"DARK_FOOTER" = "Personaliza cómo Paint adapta los fondos oscuros, el brillo sutil de marca y los iconos complejos.";
+"DARKEN_COMPLEX" = "Oscurecer Iconos Complejos / Juegos";
+"SUBTLE_BRAND_GLOW" = "Brillo Sutil del Color de la App";
+"DARKNESS_INTENSITY" = "Intensidad de Oscuridad";
+
+"SCOPE_SECTION" = "Alcance";
+"SCOPE_FOOTER" = "Elige si Paint también aplica el tema a Calendario, Reloj, Spotlight y Selector de Apps.";
+"THEME_LIVE_ICONS" = "Aplicar en Calendario y Reloj";
+"THEME_SYSTEM_SURFACES" = "Aplicar en Spotlight y Selector";
+
+"ACTIONS" = "Acciones";
+"ACTIONS_FOOTER" = "La mayoría de los cambios se aplican al instante. Haz Respring si las carpetas mantienen caché antiguo.";
+"APPLY_LIVE" = "Recargar Iconos Ahora";
+"RESPRING" = "Aplicar y Hacer Respring";
+"RESPRING_SHORT" = "Respring";
+"RESET_DEFAULTS" = "Restablecer Valores";
+
+"PREVIEW_DISABLED" = "Paint Desactivado (Iconos Originales)";
+"PREVIEW_DARK" = "Vista Previa — Modo Oscuro (iOS 18)";
+"PREVIEW_TINTED" = "Vista Previa — Modo Teñido (iOS 18)";
+"PREVIEW_DIMMED" = "Vista Previa — Iconos Atenuados";
+"RESET_CONFIRM_TITLE" = "Restablecer Ajustes";
+"RESET_CONFIRM_MSG" = "¿Restablecer todos los ajustes de Paint a los valores predeterminados?";
+"CANCEL" = "Cancelar";
+"RESET_ACTION" = "Restablecer";

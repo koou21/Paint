@@ -1,0 +1,53 @@
+"GENERAL" = "Geral";
+"GENERAL_FOOTER" = "Transforma automaticamente os ícones dos apps em Modo Escuro ou Tingido (estilo iOS 18+) sem precisar de SnowBoard nem icon packs.";
+"ENABLE_TWEAK" = "Ativar Paint";
+"ICON_MODE" = "Estilo dos Ícones";
+"MODE_DARK" = "Modo Escuro (Estilo iOS 18)";
+"MODE_TINTED" = "Tingido (Estilo iOS 18)";
+"MODE_DIMMED" = "Escurecido (Cores Originais)";
+
+"TINT_SECTION" = "Cor do Modo Tingido";
+"TINT_FOOTER" = "Escolha uma cor pronta ou ajuste os sliders Vermelho/Verde/Azul para tingir os ícones em tempo real.";
+"COLOR_PRESET" = "Cor Predefinida";
+"PRESET_CUSTOM" = "Personalizada (Sliders RGB)";
+"PRESET_IOS_BLUE" = "Azul iOS";
+"PRESET_SKY_CYAN" = "Ciano Celeste";
+"PRESET_MINT" = "Menta";
+"PRESET_EMERALD" = "Verde Esmeralda";
+"PRESET_PURPLE" = "Roxo";
+"PRESET_ROSE_PINK" = "Rosa";
+"PRESET_CRIMSON" = "Vermelho Carmesim";
+"PRESET_AMBER" = "Laranja Âmbar";
+"PRESET_GOLD" = "Dourado";
+"PRESET_SILVER" = "Prata Monocromático";
+"SLIDER_RED" = "Vermelho";
+"SLIDER_GREEN" = "Verde";
+"SLIDER_BLUE" = "Azul";
+"TINT_STRENGTH" = "Intensidade da Cor";
+
+"DARK_SECTION" = "Ajustes do Modo Escuro";
+"DARK_FOOTER" = "Ajuste como o Paint trata o fundo escuro, brilho sutil da cor do app e ícones complexos/jogos.";
+"DARKEN_COMPLEX" = "Escurecer Ícones Complexos / Jogos";
+"SUBTLE_BRAND_GLOW" = "Brilho Sutil da Cor do App no Fundo";
+"DARKNESS_INTENSITY" = "Intensidade do Escuro";
+
+"SCOPE_SECTION" = "Alcance";
+"SCOPE_FOOTER" = "Escolha se o Paint também aplica o tema aos ícones dinâmicos (Calendário e Relógio), Spotlight e Seletor de Apps.";
+"THEME_LIVE_ICONS" = "Aplicar no Calendário e Relógio";
+"THEME_SYSTEM_SURFACES" = "Aplicar no Spotlight e Seletor de Apps";
+
+"ACTIONS" = "Ações";
+"ACTIONS_FOOTER" = "A maioria das mudanças aplica instantaneamente na Tela Inicial. Faça Respring se pastas ou o Seletor de Apps mantiverem cache antigo.";
+"APPLY_LIVE" = "Recarregar Ícones Agora";
+"RESPRING" = "Aplicar e Reiniciar SpringBoard";
+"RESPRING_SHORT" = "Respring";
+"RESET_DEFAULTS" = "Restaurar Padrões";
+
+"PREVIEW_DISABLED" = "Paint Desativado (Ícones Originais)";
+"PREVIEW_DARK" = "Prévia ao Vivo — Modo Escuro (iOS 18)";
+"PREVIEW_TINTED" = "Prévia ao Vivo — Modo Tingido (iOS 18)";
+"PREVIEW_DIMMED" = "Prévia ao Vivo — Ícones Escurecidos";
+"RESET_CONFIRM_TITLE" = "Restaurar Ajustes";
+"RESET_CONFIRM_MSG" = "Restaurar todos os ajustes do Paint para os valores padrão?";
+"CANCEL" = "Cancelar";
+"RESET_ACTION" = "Restaurar";

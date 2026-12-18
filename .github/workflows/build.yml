@@ -1,0 +1,99 @@
+name: Build Paint (.deb)
+
+on:
+  push:
+    branches: [ "main", "master" ]
+    tags: [ "v*" ]
+  pull_request:
+    branches: [ "main", "master" ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential \
+            ca-certificates \
+            curl \
+            dpkg \
+            fakeroot \
+            git \
+            libtinfo6 \
+            libxml2 \
+            perl \
+            rsync \
+            xz-utils \
+            zip
+          sudo update-alternatives --set fakeroot /usr/bin/fakeroot-sysv || true
+
+      - name: Set up Theos
+        run: |
+          git clone --recursive --depth=1 https://github.com/theos/theos.git "$HOME/theos"
+          echo "THEOS=$HOME/theos" >> "$GITHUB_ENV"
+          echo "$HOME/theos/bin" >> "$GITHUB_PATH"
+
+      - name: Install Theos Linux iOS Toolchain
+        run: |
+          mkdir -p "$HOME/theos/toolchain"
+          curl -fsSL "https://github.com/L1ghtmann/llvm-project/releases/latest/download/iOSToolchain-x86_64.tar.xz" \
+            | tar -xJf - -C "$HOME/theos/toolchain/"
+          test -x "$HOME/theos/toolchain/linux/iphone/bin/clang"
+
+      - name: Install iPhoneOS 12.4 SDK (universal armv7 + arm64)
+        run: |
+          git clone --depth=1 https://github.com/theos/sdks.git /tmp/theos-sdks
+          mkdir -p "$HOME/theos/sdks"
+          cp -r /tmp/theos-sdks/iPhoneOS12.4.sdk "$HOME/theos/sdks/"
+          rm -rf /tmp/theos-sdks
+
+      - name: Build universal .deb package
+        run: |
+          make clean package FINALPACKAGE=1
+
+      - name: Verify package contents and Mach-O slices
+        run: |
+          set -euo pipefail
+          DEB=$(ls -1 packages/*.deb | head -n 1)
+          echo "Built package: $DEB"
+          ar t "$DEB"
+          dpkg-deb -I "$DEB"
+          dpkg-deb -c "$DEB"
+          LIPO="$THEOS/toolchain/linux/iphone/bin/lipo"
+          TWEAK_BIN=".theos/_/Library/MobileSubstrate/DynamicLibraries/Paint.dylib"
+          PREFS_BIN=".theos/_/Library/PreferenceBundles/PaintPrefs.bundle/PaintPrefs"
+          "$LIPO" -info "$TWEAK_BIN"
+          "$LIPO" -info "$PREFS_BIN"
+          "$LIPO" -info "$TWEAK_BIN" | grep -q "armv7"
+          "$LIPO" -info "$TWEAK_BIN" | grep -q "arm64"
+          "$LIPO" -info "$PREFS_BIN" | grep -q "armv7"
+          "$LIPO" -info "$PREFS_BIN" | grep -q "arm64"
+          sha256sum "$DEB" > "${DEB}.sha256"
+          cat "${DEB}.sha256"
+
+      - name: Upload .deb artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Paint-deb
+          path: |
+            packages/*.deb
+            packages/*.deb.sha256
+
+      - name: Publish GitHub Release on tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            packages/*.deb
+            packages/*.deb.sha256

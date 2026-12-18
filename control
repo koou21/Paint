@@ -1,0 +1,12 @@
+Package: com.koou21.paint
+Name: Paint
+Version: 1.0.0
+Architecture: iphoneos-arm
+Description: Automatic iOS 18-style Dark and Tinted app icons for iOS 7-12 without SnowBoard or icon packs.
+Maintainer: lukas <umserhumanoqualquer01@gmail.com>
+Author: lukas
+Section: Tweaks
+Homepage: https://github.com/koou21/Paint
+Depiction: https://koou21.github.io/repo/depictions/com.koou21.paint/info.html
+SileoDepiction: https://koou21.github.io/repo/depictions/com.koou21.paint/sileo.json
+Depends: mobilesubstrate, preferenceloader, firmware (>= 7.0), firmware (<< 13.0)
