@@ -65,6 +65,16 @@
 		</dict>
 		<dict>
 			<key>cell</key>
+			<string>PSStaticTextCell</string>
+			<key>cellClass</key>
+			<string>CIColorBarCell</string>
+			<key>height</key>
+			<real>156</real>
+			<key>id</key>
+			<string>colorBarCell</string>
+		</dict>
+		<dict>
+			<key>cell</key>
 			<string>PSLinkListCell</string>
 			<key>default</key>
 			<integer>1</integer>
@@ -72,6 +82,8 @@
 			<string>com.koou21.paint</string>
 			<key>detail</key>
 			<string>PSListItemsController</string>
+			<key>id</key>
+			<string>tintPreset</string>
 			<key>key</key>
 			<string>tintPreset</string>
 			<key>label</key>
@@ -114,6 +126,8 @@
 			<real>64</real>
 			<key>defaults</key>
 			<string>com.koou21.paint</string>
+			<key>id</key>
+			<string>tintRed</string>
 			<key>key</key>
 			<string>tintRed</string>
 			<key>label</key>
@@ -134,6 +148,8 @@
 			<real>156</real>
 			<key>defaults</key>
 			<string>com.koou21.paint</string>
+			<key>id</key>
+			<string>tintGreen</string>
 			<key>key</key>
 			<string>tintGreen</string>
 			<key>label</key>
@@ -154,6 +170,8 @@
 			<real>255</real>
 			<key>defaults</key>
 			<string>com.koou21.paint</string>
+			<key>id</key>
+			<string>tintBlue</string>
 			<key>key</key>
 			<string>tintBlue</string>
 			<key>label</key>
@@ -252,6 +270,20 @@
 			<string>SCOPE_SECTION</string>
 			<key>footerText</key>
 			<string>SCOPE_FOOTER</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.koou21.paint</string>
+			<key>key</key>
+			<string>showHomeEditor</string>
+			<key>label</key>
+			<string>SHOW_HOME_EDITOR</string>
+			<key>PostNotification</key>
+			<string>com.koou21.paint/prefsChanged</string>
 		</dict>
 		<dict>
 			<key>cell</key>

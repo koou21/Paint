@@ -5,7 +5,7 @@ include $(THEOS)/makefiles/common.mk
 
 BUNDLE_NAME = PaintPrefs
 
-PaintPrefs_FILES = CIPrefsRootListController.m ../src/CIPreferences.m ../src/CIconProcessor.m
+PaintPrefs_FILES = CIPrefsRootListController.m ../src/CIPreferences.m ../src/CIconProcessor.m ../src/CIColorBarView.m
 PaintPrefs_FRAMEWORKS = UIKit Foundation CoreFoundation CoreGraphics QuartzCore
 PaintPrefs_PRIVATE_FRAMEWORKS = Preferences
 PaintPrefs_INSTALL_PATH = /Library/PreferenceBundles

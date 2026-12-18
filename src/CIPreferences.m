@@ -1,5 +1,6 @@
 #import "CIPreferences.h"
 #import <CoreFoundation/CoreFoundation.h>
+#import <math.h>
 
 NSString * const kCIPrefsDomain = @"com.koou21.paint";
 NSString * const kCIPrefsChangedNotification = @"com.koou21.paint/prefsChanged";
@@ -31,6 +32,7 @@ static void CIPreferencesDarwinCallback(CFNotificationCenterRef center,
 @property (nonatomic, assign, readwrite) CGFloat darknessIntensity;
 @property (nonatomic, assign, readwrite) BOOL themeLiveIcons;
 @property (nonatomic, assign, readwrite) BOOL themeSystemSurfaces;
+@property (nonatomic, assign, readwrite) BOOL showHomeEditor;
 @property (nonatomic, assign, readwrite) NSUInteger revision;
 @end
 
@@ -108,7 +110,6 @@ static CGFloat CIClamp(CGFloat v, CGFloat lo, CGFloat hi) {
         }
         self.tintPreset = (CITintPreset)presetRaw;
 
-        // Sliders store 0..255 in plist for clean readability
         CGFloat r = [self _floatForKey:@"tintRed" defaultValue:64.0f fallbackDict:fallback];
         CGFloat g = [self _floatForKey:@"tintGreen" defaultValue:156.0f fallbackDict:fallback];
         CGFloat b = [self _floatForKey:@"tintBlue" defaultValue:255.0f fallbackDict:fallback];
@@ -123,7 +124,81 @@ static CGFloat CIClamp(CGFloat v, CGFloat lo, CGFloat hi) {
 
         self.themeLiveIcons = [self _boolForKey:@"themeLiveIcons" defaultValue:YES fallbackDict:fallback];
         self.themeSystemSurfaces = [self _boolForKey:@"themeSystemSurfaces" defaultValue:YES fallbackDict:fallback];
+        self.showHomeEditor = [self _boolForKey:@"showHomeEditor" defaultValue:YES fallbackDict:fallback];
         self.revision += 1;
+    }
+}
+
+- (void)applyLiveEnabled:(BOOL)enabled mode:(CIIconMode)mode persist:(BOOL)persist {
+    @synchronized (self) {
+        self.enabled = enabled;
+        self.mode = mode;
+        self.revision += 1;
+    }
+    if (persist) {
+        [self persistCurrentPreferencesAndNotify:NO];
+    }
+}
+
+- (void)applyLiveTintRed:(CGFloat)r green:(CGFloat)g blue:(CGFloat)b preset:(CITintPreset)preset persist:(BOOL)persist {
+    @synchronized (self) {
+        self.tintPreset = preset;
+        if (preset == CITintPresetCustom) {
+            self.tintRed = CIClamp(r, 0.0f, 1.0f);
+            self.tintGreen = CIClamp(g, 0.0f, 1.0f);
+            self.tintBlue = CIClamp(b, 0.0f, 1.0f);
+        } else {
+            CGFloat pr = 0.25f, pg = 0.61f, pb = 1.0f;
+            [CIPreferences presetColor:preset red:&pr green:&pg blue:&pb];
+            self.tintRed = pr;
+            self.tintGreen = pg;
+            self.tintBlue = pb;
+        }
+        self.revision += 1;
+    }
+    if (persist) {
+        [self persistCurrentPreferencesAndNotify:NO];
+    }
+}
+
+- (void)applyLiveTintStrength:(CGFloat)strength persist:(BOOL)persist {
+    @synchronized (self) {
+        self.tintStrength = CIClamp(strength, 0.40f, 1.0f);
+        self.revision += 1;
+    }
+    if (persist) {
+        [self persistCurrentPreferencesAndNotify:NO];
+    }
+}
+
+- (void)applyLiveDarknessIntensity:(CGFloat)intensity persist:(BOOL)persist {
+    @synchronized (self) {
+        self.darknessIntensity = CIClamp(intensity, 0.50f, 1.0f);
+        self.revision += 1;
+    }
+    if (persist) {
+        [self persistCurrentPreferencesAndNotify:NO];
+    }
+}
+
+- (void)persistCurrentPreferencesAndNotify:(BOOL)postDarwin {
+    CFStringRef domain = (__bridge CFStringRef)kCIPrefsDomain;
+    @synchronized (self) {
+        CFPreferencesSetAppValue(CFSTR("enabled"), (__bridge CFPropertyListRef)@(self.enabled), domain);
+        CFPreferencesSetAppValue(CFSTR("mode"), (__bridge CFPropertyListRef)@(self.mode), domain);
+        CFPreferencesSetAppValue(CFSTR("tintPreset"), (__bridge CFPropertyListRef)@(self.tintPreset), domain);
+        CFPreferencesSetAppValue(CFSTR("tintRed"), (__bridge CFPropertyListRef)@(round(self.tintRed * 255.0)), domain);
+        CFPreferencesSetAppValue(CFSTR("tintGreen"), (__bridge CFPropertyListRef)@(round(self.tintGreen * 255.0)), domain);
+        CFPreferencesSetAppValue(CFSTR("tintBlue"), (__bridge CFPropertyListRef)@(round(self.tintBlue * 255.0)), domain);
+        CFPreferencesSetAppValue(CFSTR("tintStrength"), (__bridge CFPropertyListRef)@(self.tintStrength), domain);
+        CFPreferencesSetAppValue(CFSTR("darknessIntensity"), (__bridge CFPropertyListRef)@(self.darknessIntensity), domain);
+        CFPreferencesSetAppValue(CFSTR("showHomeEditor"), (__bridge CFPropertyListRef)@(self.showHomeEditor), domain);
+        CFPreferencesAppSynchronize(domain);
+    }
+    if (postDarwin) {
+        CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+                                             (__bridge CFStringRef)kCIPrefsChangedNotification,
+                                             NULL, NULL, TRUE);
     }
 }
 
@@ -133,7 +208,7 @@ static CGFloat CIClamp(CGFloat v, CGFloat lo, CGFloat hi) {
         @"enabled", @"mode", @"tintPreset",
         @"tintRed", @"tintGreen", @"tintBlue", @"tintStrength",
         @"darkenComplexIcons", @"subtleBrandGlow", @"darknessIntensity",
-        @"themeLiveIcons", @"themeSystemSurfaces"
+        @"themeLiveIcons", @"themeSystemSurfaces", @"showHomeEditor"
     ];
     for (NSString *key in keys) {
         CFPreferencesSetAppValue((__bridge CFStringRef)key, NULL, domain);
@@ -147,12 +222,9 @@ static CGFloat CIClamp(CGFloat v, CGFloat lo, CGFloat hi) {
                                          NULL, NULL, TRUE);
 }
 
-- (void)resolvedTintRed:(CGFloat *)outR green:(CGFloat *)outG blue:(CGFloat *)outB {
-    CGFloat r = self.tintRed;
-    CGFloat g = self.tintGreen;
-    CGFloat b = self.tintBlue;
-
-    switch (self.tintPreset) {
++ (void)presetColor:(CITintPreset)preset red:(CGFloat *)outR green:(CGFloat *)outG blue:(CGFloat *)outB {
+    CGFloat r = 0.25f, g = 0.61f, b = 1.00f;
+    switch (preset) {
         case CITintPresetIOSBlue:  r = 0.25f; g = 0.61f; b = 1.00f; break; // #409CFF
         case CITintPresetSkyCyan:  r = 0.35f; g = 0.84f; b = 0.98f; break; // #5AD6FA
         case CITintPresetMint:     r = 0.39f; g = 0.90f; b = 0.78f; break; // #63E6C7
@@ -167,6 +239,19 @@ static CGFloat CIClamp(CGFloat v, CGFloat lo, CGFloat hi) {
         default:
             break;
     }
+    if (outR) *outR = r;
+    if (outG) *outG = g;
+    if (outB) *outB = b;
+}
+
+- (void)resolvedTintRed:(CGFloat *)outR green:(CGFloat *)outG blue:(CGFloat *)outB {
+    CGFloat r = self.tintRed;
+    CGFloat g = self.tintGreen;
+    CGFloat b = self.tintBlue;
+
+    if (self.tintPreset != CITintPresetCustom) {
+        [CIPreferences presetColor:self.tintPreset red:&r green:&g blue:&b];
+    }
 
     if (outR) *outR = r;
     if (outG) *outG = g;
@@ -177,6 +262,15 @@ static CGFloat CIClamp(CGFloat v, CGFloat lo, CGFloat hi) {
     CGFloat r = 0, g = 0, b = 0;
     [self resolvedTintRed:&r green:&g blue:&b];
     return [UIColor colorWithRed:r green:g blue:b alpha:1.0f];
+}
+
+- (NSString *)resolvedTintHexString {
+    CGFloat r = 0, g = 0, b = 0;
+    [self resolvedTintRed:&r green:&g blue:&b];
+    int ri = (int)round(CIClamp(r, 0.0f, 1.0f) * 255.0);
+    int gi = (int)round(CIClamp(g, 0.0f, 1.0f) * 255.0);
+    int bi = (int)round(CIClamp(b, 0.0f, 1.0f) * 255.0);
+    return [NSString stringWithFormat:@"#%02X%02X%02X", ri, gi, bi];
 }
 
 @end

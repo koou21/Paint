@@ -1,10 +1,16 @@
 #import "CIPrefsRootListController.h"
 #import <Preferences/PSSpecifier.h>
+#import <Preferences/PSTableCell.h>
 #import <CoreFoundation/CoreFoundation.h>
 #import <QuartzCore/QuartzCore.h>
 #import <spawn.h>
+#import <math.h>
 #import "CIPreferences.h"
 #import "CIconProcessor.h"
+#import "CIColorBarView.h"
+
+static NSString * const kCIColorBarChangedNotification = @"CIColorBarChangedNotification";
+static NSString * const kCIColorBarSyncNotification = @"CIColorBarSyncNotification";
 
 #pragma mark - Sample Icon Generator for Live Settings Preview
 
@@ -13,55 +19,104 @@ static UIImage *CIMakeSampleIcon(NSInteger kind) {
     UIGraphicsBeginImageContextWithOptions(CGSizeMake(s, s), NO, 1.0f);
     CGContextRef ctx = UIGraphicsGetCurrentContext();
 
-    // iOS squircle-like rounded rect clip
-    UIBezierPath *clip = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(0, 0, s, s) cornerRadius:26.0f];
+    UIBezierPath *clip = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(0, 0, s, s) cornerRadius:s * 0.2237f];
     [clip addClip];
 
     CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
 
     if (kind == 0) {
-        // Light BG + Colorful Glyph (like Safari)
+        // Safari-style: White BG + Blue Compass Dial + Red/White Needle + White Ticks
         [[UIColor whiteColor] setFill];
         CGContextFillRect(ctx, CGRectMake(0, 0, s, s));
-        [[UIColor colorWithRed:0.12f green:0.56f blue:0.98f alpha:1.0f] setFill];
-        CGContextFillEllipseInRect(ctx, CGRectMake(14, 14, s - 28, s - 28));
-        // Red/White compass needle
-        [[UIColor colorWithRed:0.98f green:0.25f blue:0.22f alpha:1.0f] setFill];
+
+        CGContextSaveGState(ctx);
+        [[UIBezierPath bezierPathWithOvalInRect:CGRectMake(12, 12, s - 24, s - 24)] addClip];
+        NSArray *dialColors = @[
+            (id)[UIColor colorWithRed:0.15f green:0.70f blue:1.00f alpha:1.0f].CGColor,
+            (id)[UIColor colorWithRed:0.08f green:0.44f blue:0.95f alpha:1.0f].CGColor
+        ];
+        CGGradientRef dialGrad = CGGradientCreateWithColors(cs, (__bridge CFArrayRef)dialColors, NULL);
+        CGContextDrawLinearGradient(ctx, dialGrad, CGPointMake(0, 12), CGPointMake(0, s - 12), 0);
+        CGGradientRelease(dialGrad);
+        CGContextRestoreGState(ctx);
+
+        // White compass ticks
+        [[UIColor colorWithWhite:1.0f alpha:0.88f] setStroke];
+        CGContextSetLineWidth(ctx, 2.0f);
+        for (int i = 0; i < 16; i++) {
+            CGFloat ang = (CGFloat)i * (CGFloat)(M_PI * 2.0 / 16.0);
+            CGFloat r1 = (i % 2 == 0) ? 38.0f : 42.0f;
+            CGFloat r2 = 45.0f;
+            CGContextMoveToPoint(ctx, 60.0f + cosf((float)ang) * r1, 60.0f + sinf((float)ang) * r1);
+            CGContextAddLineToPoint(ctx, 60.0f + cosf((float)ang) * r2, 60.0f + sinf((float)ang) * r2);
+        }
+        CGContextStrokePath(ctx);
+
+        // Red + White compass needle
+        [[UIColor colorWithRed:0.98f green:0.24f blue:0.20f alpha:1.0f] setFill];
         UIBezierPath *topNeedle = [UIBezierPath bezierPath];
-        [topNeedle moveToPoint:CGPointMake(84, 36)];
-        [topNeedle addLineToPoint:CGPointMake(66, 66)];
-        [topNeedle addLineToPoint:CGPointMake(54, 54)];
+        [topNeedle moveToPoint:CGPointMake(86, 34)];
+        [topNeedle addLineToPoint:CGPointMake(67, 67)];
+        [topNeedle addLineToPoint:CGPointMake(53, 53)];
         [topNeedle closePath];
         [topNeedle fill];
+
         [[UIColor whiteColor] setFill];
         UIBezierPath *botNeedle = [UIBezierPath bezierPath];
-        [botNeedle moveToPoint:CGPointMake(36, 84)];
-        [botNeedle addLineToPoint:CGPointMake(66, 66)];
-        [botNeedle addLineToPoint:CGPointMake(54, 54)];
+        [botNeedle moveToPoint:CGPointMake(34, 86)];
+        [botNeedle addLineToPoint:CGPointMake(67, 67)];
+        [botNeedle addLineToPoint:CGPointMake(53, 53)];
         [botNeedle closePath];
         [botNeedle fill];
     } else if (kind == 1) {
-        // Blue Gradient BG + White Glyph (like App Store)
-        NSArray *colors = @[
-            (id)[UIColor colorWithRed:0.15f green:0.74f blue:1.00f alpha:1.0f].CGColor,
-            (id)[UIColor colorWithRed:0.09f green:0.42f blue:0.94f alpha:1.0f].CGColor
-        ];
-        CGGradientRef grad = CGGradientCreateWithColors(cs, (__bridge CFArrayRef)colors, NULL);
-        CGContextDrawLinearGradient(ctx, grad, CGPointMake(0, 0), CGPointMake(0, s), 0);
-        CGGradientRelease(grad);
+        // Photos-style: White BG + 8 Overlapping Translucent Rainbow Petals
+        [[UIColor whiteColor] setFill];
+        CGContextFillRect(ctx, CGRectMake(0, 0, s, s));
 
-        [[UIColor whiteColor] setStroke];
-        UIBezierPath *aPath = [UIBezierPath bezierPath];
-        aPath.lineWidth = 10.0f;
-        aPath.lineCapStyle = kCGLineCapRound;
-        [aPath moveToPoint:CGPointMake(32, 92)];
-        [aPath addLineToPoint:CGPointMake(60, 26)];
-        [aPath addLineToPoint:CGPointMake(88, 92)];
-        [aPath moveToPoint:CGPointMake(28, 72)];
-        [aPath addLineToPoint:CGPointMake(92, 72)];
-        [aPath stroke];
+        NSArray *petalColors = @[
+            [UIColor colorWithRed:1.00f green:0.60f blue:0.15f alpha:0.82f],
+            [UIColor colorWithRed:1.00f green:0.86f blue:0.10f alpha:0.84f],
+            [UIColor colorWithRed:0.46f green:0.84f blue:0.24f alpha:0.82f],
+            [UIColor colorWithRed:0.16f green:0.78f blue:0.74f alpha:0.82f],
+            [UIColor colorWithRed:0.18f green:0.52f blue:0.98f alpha:0.82f],
+            [UIColor colorWithRed:0.56f green:0.34f blue:0.92f alpha:0.82f],
+            [UIColor colorWithRed:0.94f green:0.28f blue:0.68f alpha:0.82f],
+            [UIColor colorWithRed:0.98f green:0.28f blue:0.24f alpha:0.82f]
+        ];
+        CGContextSetBlendMode(ctx, kCGBlendModeMultiply);
+        for (int i = 0; i < 8; i++) {
+            CGContextSaveGState(ctx);
+            CGContextTranslateCTM(ctx, 60.0f, 60.0f);
+            CGContextRotateCTM(ctx, (CGFloat)i * (CGFloat)(M_PI / 4.0));
+            [(UIColor *)petalColors[i] setFill];
+            UIBezierPath *petal = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(-12.5f, -46.0f, 25.0f, 40.0f) cornerRadius:12.5f];
+            [petal fill];
+            CGContextRestoreGState(ctx);
+        }
+        CGContextSetBlendMode(ctx, kCGBlendModeNormal);
     } else if (kind == 2) {
-        // Green Gradient BG + White Speech Bubble (like Messages)
+        // Notes-style: Yellow Header Bar + White Ruled Notepad
+        [[UIColor colorWithWhite:0.98f alpha:1.0f] setFill];
+        CGContextFillRect(ctx, CGRectMake(0, 0, s, s));
+
+        NSArray *headerColors = @[
+            (id)[UIColor colorWithRed:1.00f green:0.85f blue:0.18f alpha:1.0f].CGColor,
+            (id)[UIColor colorWithRed:0.96f green:0.74f blue:0.06f alpha:1.0f].CGColor
+        ];
+        CGGradientRef hGrad = CGGradientCreateWithColors(cs, (__bridge CFArrayRef)headerColors, NULL);
+        CGContextSaveGState(ctx);
+        CGContextClipToRect(ctx, CGRectMake(0, 0, s, 32.0f));
+        CGContextDrawLinearGradient(ctx, hGrad, CGPointMake(0, 0), CGPointMake(0, 32.0f), 0);
+        CGContextRestoreGState(ctx);
+        CGGradientRelease(hGrad);
+
+        [[UIColor colorWithWhite:0.78f alpha:1.0f] setFill];
+        CGContextFillRect(ctx, CGRectMake(0, 32.0f, s, 2.0f));
+        [[UIColor colorWithWhite:0.82f alpha:1.0f] setFill];
+        CGContextFillRect(ctx, CGRectMake(0, 62.0f, s, 2.0f));
+        CGContextFillRect(ctx, CGRectMake(0, 90.0f, s, 2.0f));
+    } else {
+        // Messages-style: Green Gradient BG + White Speech Bubble
         NSArray *colors = @[
             (id)[UIColor colorWithRed:0.40f green:0.96f blue:0.46f alpha:1.0f].CGColor,
             (id)[UIColor colorWithRed:0.08f green:0.78f blue:0.20f alpha:1.0f].CGColor
@@ -78,25 +133,6 @@ static UIImage *CIMakeSampleIcon(NSInteger kind) {
         [tail addLineToPoint:CGPointMake(52, 84)];
         [tail closePath];
         [tail fill];
-    } else {
-        // White Calendar with Red Weekday + Black Number
-        [[UIColor whiteColor] setFill];
-        CGContextFillRect(ctx, CGRectMake(0, 0, s, s));
-        NSDictionary *redAttrs = @{
-            NSFontAttributeName: [UIFont boldSystemFontOfSize:20.0f],
-            NSForegroundColorAttributeName: [UIColor colorWithRed:0.95f green:0.22f blue:0.20f alpha:1.0f]
-        };
-        NSString *day = @"FRI";
-        CGSize ds = [day sizeWithAttributes:redAttrs];
-        [day drawAtPoint:CGPointMake((s - ds.width) * 0.5f, 16.0f) withAttributes:redAttrs];
-
-        NSDictionary *numAttrs = @{
-            NSFontAttributeName: [UIFont systemFontOfSize:56.0f],
-            NSForegroundColorAttributeName: [UIColor colorWithWhite:0.08f alpha:1.0f]
-        };
-        NSString *num = @"18";
-        CGSize ns = [num sizeWithAttributes:numAttrs];
-        [num drawAtPoint:CGPointMake((s - ns.width) * 0.5f, 40.0f) withAttributes:numAttrs];
     }
 
     CGColorSpaceRelease(cs);
@@ -104,6 +140,74 @@ static UIImage *CIMakeSampleIcon(NSInteger kind) {
     UIGraphicsEndImageContext();
     return img;
 }
+
+#pragma mark - Interactive Visual Color Bar Cell for Settings
+
+@interface CIColorBarCell : PSTableCell
+@property (nonatomic, strong) CIColorBarView *colorBar;
+@end
+
+@implementation CIColorBarCell
+
+- (instancetype)initWithStyle:(UITableViewCellStyle)style
+              reuseIdentifier:(NSString *)reuseIdentifier
+                    specifier:(PSSpecifier *)specifier {
+    self = [super initWithStyle:UITableViewCellStyleDefault reuseIdentifier:reuseIdentifier specifier:specifier];
+    if (self) {
+        self.selectionStyle = UITableViewCellSelectionStyleNone;
+
+        NSBundle *bundle = [NSBundle bundleForClass:[self class]];
+        _colorBar = [[CIColorBarView alloc] initWithFrame:CGRectZero];
+        _colorBar.showsPreviewBanner = YES;
+        _colorBar.darkAppearance = NO;
+        _colorBar.hueTitle = [bundle localizedStringForKey:@"COLOR_BAR_HUE" value:@"Color Spectrum" table:@"Root"];
+        _colorBar.saturationTitle = [bundle localizedStringForKey:@"COLOR_BAR_SATURATION" value:@"Vividness" table:@"Root"];
+        [self.contentView addSubview:_colorBar];
+
+        __weak typeof(self) weakSelf = self;
+        _colorBar.onColorChanged = ^(CGFloat r, CGFloat g, CGFloat b, BOOL finished) {
+            CIPreferences *prefs = [CIPreferences sharedPreferences];
+            [prefs applyLiveTintRed:r green:g blue:b preset:CITintPresetCustom persist:NO];
+            if (finished) {
+                [prefs persistCurrentPreferencesAndNotify:YES];
+            }
+            [[NSNotificationCenter defaultCenter] postNotificationName:kCIColorBarChangedNotification
+                                                                object:weakSelf
+                                                              userInfo:@{ @"finished": @(finished) }];
+        };
+
+        [[NSNotificationCenter defaultCenter] addObserver:self
+                                                 selector:@selector(_syncFromPrefs)
+                                                     name:kCIColorBarSyncNotification
+                                                   object:nil];
+        [self _syncFromPrefs];
+    }
+    return self;
+}
+
+- (void)dealloc {
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
+}
+
+- (void)_syncFromPrefs {
+    CIPreferences *prefs = [CIPreferences sharedPreferences];
+    CGFloat r = 0.25f, g = 0.61f, b = 1.0f;
+    [prefs resolvedTintRed:&r green:&g blue:&b];
+    [self.colorBar setColorRed:r green:g blue:b];
+}
+
+- (void)refreshCellContentsWithSpecifier:(PSSpecifier *)specifier {
+    [super refreshCellContentsWithSpecifier:specifier];
+    [self _syncFromPrefs];
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    CGRect b = self.contentView.bounds;
+    self.colorBar.frame = CGRectInset(b, 16.0f, 12.0f);
+}
+
+@end
 
 #pragma mark - Responsive 4-Icon Preview Header
 
@@ -238,8 +342,17 @@ static UIImage *CIMakeSampleIcon(NSInteger kind) {
         CIMakeSampleIcon(3)
     ];
 
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(_handleColorBarChanged:)
+                                                 name:kCIColorBarChangedNotification
+                                               object:nil];
+
     [self _setupPreviewHeader];
     [self _updatePreview];
+}
+
+- (void)dealloc {
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
 }
 
 - (void)viewWillAppear:(BOOL)animated {
@@ -250,6 +363,7 @@ static UIImage *CIMakeSampleIcon(NSInteger kind) {
                                          NULL, NULL, TRUE);
     [[CIPreferences sharedPreferences] reload];
     [[CIconProcessor sharedProcessor] clearCache];
+    [[NSNotificationCenter defaultCenter] postNotificationName:kCIColorBarSyncNotification object:nil];
     [self _updatePreview];
 }
 
@@ -269,6 +383,15 @@ static UIImage *CIMakeSampleIcon(NSInteger kind) {
     }
 }
 
+- (CGFloat)tableView:(UITableView *)tableView heightForRowAtIndexPath:(NSIndexPath *)indexPath {
+    PSSpecifier *spec = [self specifierAtIndex:[self indexForIndexPath:indexPath]];
+    NSNumber *customHeight = [spec propertyForKey:@"height"];
+    if (customHeight != nil && customHeight.doubleValue > 0.0) {
+        return (CGFloat)customHeight.doubleValue;
+    }
+    return [super tableView:tableView heightForRowAtIndexPath:indexPath];
+}
+
 - (void)_setupPreviewHeader {
     UITableView *tv = [self _activeTableView];
     CGFloat width = tv ? CGRectGetWidth(tv.bounds) : CGRectGetWidth(self.view.bounds);
@@ -279,6 +402,22 @@ static UIImage *CIMakeSampleIcon(NSInteger kind) {
     self.headerContainer = container;
     if (tv) {
         tv.tableHeaderView = container;
+    }
+}
+
+- (void)_handleColorBarChanged:(NSNotification *)note {
+    [[CIconProcessor sharedProcessor] clearCache];
+    [self _updatePreview];
+
+    BOOL finished = [note.userInfo[@"finished"] boolValue];
+    if (finished) {
+        NSArray *keysToReload = @[ @"tintPreset", @"tintRed", @"tintGreen", @"tintBlue" ];
+        for (NSString *k in keysToReload) {
+            PSSpecifier *sp = [self specifierForID:k];
+            if (sp) {
+                [self reloadSpecifier:sp animated:NO];
+            }
+        }
     }
 }
 
@@ -304,7 +443,9 @@ static UIImage *CIMakeSampleIcon(NSInteger kind) {
         self.headerContainer.captionLabel.text = [self _loc:@"PREVIEW_DARK" fallback:@"Live Preview — Dark Mode (iOS 18)"];
         self.headerContainer.swatchDot.hidden = YES;
     } else if (prefs.mode == CIIconModeTinted) {
-        self.headerContainer.captionLabel.text = [self _loc:@"PREVIEW_TINTED" fallback:@"Live Preview — Tinted Mode (iOS 18)"];
+        self.headerContainer.captionLabel.text = [NSString stringWithFormat:@"%@  %@",
+                                                  [self _loc:@"PREVIEW_TINTED" fallback:@"Live Preview — Tinted Mode"],
+                                                  [prefs resolvedTintHexString]];
         self.headerContainer.swatchDot.hidden = NO;
         self.headerContainer.swatchDot.backgroundColor = [prefs resolvedTintColor];
     } else {
@@ -334,11 +475,19 @@ static UIImage *CIMakeSampleIcon(NSInteger kind) {
                                  (__bridge CFPropertyListRef)value,
                                  (__bridge CFStringRef)kCIPrefsDomain);
 
-        // If user moves any RGB slider, automatically switch preset to Custom so their slider color takes effect immediately
         if ([key isEqualToString:@"tintRed"] || [key isEqualToString:@"tintGreen"] || [key isEqualToString:@"tintBlue"]) {
             CFPreferencesSetAppValue(CFSTR("tintPreset"),
                                      (__bridge CFPropertyListRef)@(CITintPresetCustom),
                                      (__bridge CFStringRef)kCIPrefsDomain);
+        } else if ([key isEqualToString:@"tintPreset"]) {
+            NSInteger presetVal = [value respondsToSelector:@selector(integerValue)] ? [value integerValue] : CITintPresetIOSBlue;
+            if (presetVal != CITintPresetCustom) {
+                CGFloat pr = 0.25f, pg = 0.61f, pb = 1.0f;
+                [CIPreferences presetColor:(CITintPreset)presetVal red:&pr green:&pg blue:&pb];
+                CFPreferencesSetAppValue(CFSTR("tintRed"), (__bridge CFPropertyListRef)@(round(pr * 255.0)), (__bridge CFStringRef)kCIPrefsDomain);
+                CFPreferencesSetAppValue(CFSTR("tintGreen"), (__bridge CFPropertyListRef)@(round(pg * 255.0)), (__bridge CFStringRef)kCIPrefsDomain);
+                CFPreferencesSetAppValue(CFSTR("tintBlue"), (__bridge CFPropertyListRef)@(round(pb * 255.0)), (__bridge CFStringRef)kCIPrefsDomain);
+            }
         }
 
         CFPreferencesAppSynchronize((__bridge CFStringRef)kCIPrefsDomain);
@@ -349,6 +498,7 @@ static UIImage *CIMakeSampleIcon(NSInteger kind) {
 
     [[CIPreferences sharedPreferences] reload];
     [[CIconProcessor sharedProcessor] clearCache];
+    [[NSNotificationCenter defaultCenter] postNotificationName:kCIColorBarSyncNotification object:nil];
     [self _updatePreview];
 }
 
@@ -361,6 +511,7 @@ static UIImage *CIMakeSampleIcon(NSInteger kind) {
                                          NULL, NULL, TRUE);
     [[CIPreferences sharedPreferences] reload];
     [[CIconProcessor sharedProcessor] clearCache];
+    [[NSNotificationCenter defaultCenter] postNotificationName:kCIColorBarSyncNotification object:nil];
     [self _updatePreview];
 }
 
@@ -379,6 +530,7 @@ static UIImage *CIMakeSampleIcon(NSInteger kind) {
     [[CIPreferences sharedPreferences] resetToDefaults];
     [[CIconProcessor sharedProcessor] clearCache];
     [self reloadSpecifiers];
+    [[NSNotificationCenter defaultCenter] postNotificationName:kCIColorBarSyncNotification object:nil];
     [self _updatePreview];
 }
 

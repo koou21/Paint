@@ -7,9 +7,11 @@
 "MODE_DIMMED" = "Dimmed (Original Colors)";
 
 "TINT_SECTION" = "Tinted Mode Color";
-"TINT_FOOTER" = "Pick a preset color or move the Red/Green/Blue sliders to tint every icon in real time.";
+"TINT_FOOTER" = "Drag the rainbow color bar or vividness slider to preview colors live, or pick a preset below.";
+"COLOR_BAR_HUE" = "Color Spectrum";
+"COLOR_BAR_SATURATION" = "Vividness / Saturation";
 "COLOR_PRESET" = "Color Preset";
-"PRESET_CUSTOM" = "Custom RGB Sliders";
+"PRESET_CUSTOM" = "Custom Color";
 "PRESET_IOS_BLUE" = "iOS Blue";
 "PRESET_SKY_CYAN" = "Sky Cyan";
 "PRESET_MINT" = "Mint";
@@ -31,8 +33,9 @@
 "SUBTLE_BRAND_GLOW" = "Subtle App Color Glow on Dark Tiles";
 "DARKNESS_INTENSITY" = "Darkness Intensity";
 
-"SCOPE_SECTION" = "Scope";
-"SCOPE_FOOTER" = "Choose whether Paint also themes the dynamic Calendar & Clock icons and Spotlight / App Switcher icons.";
+"SCOPE_SECTION" = "Home Screen & Scope";
+"SCOPE_FOOTER" = "Long-press the Home Screen (wiggle mode) to tap the floating Paintbrush button and customize icons live in real time.";
+"SHOW_HOME_EDITOR" = "Home Screen Paintbrush Button";
 "THEME_LIVE_ICONS" = "Theme Live Calendar & Clock";
 "THEME_SYSTEM_SURFACES" = "Apply to Spotlight & App Switcher";
 
@@ -45,7 +48,7 @@
 
 "PREVIEW_DISABLED" = "Paint Disabled (Original Icons)";
 "PREVIEW_DARK" = "Live Preview — Dark Mode (iOS 18)";
-"PREVIEW_TINTED" = "Live Preview — Tinted Mode (iOS 18)";
+"PREVIEW_TINTED" = "Live Preview — Tinted";
 "PREVIEW_DIMMED" = "Live Preview — Dimmed Icons";
 "RESET_CONFIRM_TITLE" = "Reset Settings";
 "RESET_CONFIRM_MSG" = "Restore all Paint settings to their defaults?";

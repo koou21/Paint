@@ -1,6 +1,6 @@
 Package: com.koou21.paint
 Name: Paint
-Version: 1.0.0
+Version: 1.1.0
 Architecture: iphoneos-arm
 Description: Automatic iOS 18-style Dark and Tinted app icons for iOS 7-12 without SnowBoard or icon packs.
 Maintainer: lukas <umserhumanoqualquer01@gmail.com>

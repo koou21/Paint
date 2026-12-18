@@ -42,9 +42,10 @@ typedef NS_ENUM(NSInteger, CITintPreset) {
 @property (nonatomic, assign, readonly) BOOL subtleBrandGlow;
 @property (nonatomic, assign, readonly) CGFloat darknessIntensity; // 0.5 - 1.0
 
-// Scope
+// Scope & Home Screen Editor
 @property (nonatomic, assign, readonly) BOOL themeLiveIcons;
 @property (nonatomic, assign, readonly) BOOL themeSystemSurfaces;
+@property (nonatomic, assign, readonly) BOOL showHomeEditor;
 
 @property (nonatomic, assign, readonly) NSUInteger revision;
 
@@ -53,7 +54,16 @@ typedef NS_ENUM(NSInteger, CITintPreset) {
 - (void)reload;
 - (void)resetToDefaults;
 
+// Live interactive editing (used by Settings color bar & Home Screen paintbrush sheet)
+- (void)applyLiveEnabled:(BOOL)enabled mode:(CIIconMode)mode persist:(BOOL)persist;
+- (void)applyLiveTintRed:(CGFloat)r green:(CGFloat)g blue:(CGFloat)b preset:(CITintPreset)preset persist:(BOOL)persist;
+- (void)applyLiveTintStrength:(CGFloat)strength persist:(BOOL)persist;
+- (void)applyLiveDarknessIntensity:(CGFloat)intensity persist:(BOOL)persist;
+- (void)persistCurrentPreferencesAndNotify:(BOOL)postDarwin;
+
 - (void)resolvedTintRed:(CGFloat *)outR green:(CGFloat *)outG blue:(CGFloat *)outB;
 - (UIColor *)resolvedTintColor;
+- (NSString *)resolvedTintHexString;
++ (void)presetColor:(CITintPreset)preset red:(CGFloat *)outR green:(CGFloat *)outG blue:(CGFloat *)outB;
 
 @end

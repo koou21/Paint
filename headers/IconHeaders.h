@@ -30,9 +30,12 @@
 - (SBIcon *)expectedIconForDisplayIdentifier:(NSString *)identifier;
 @end
 
-@interface SBIconController : NSObject
+@interface SBIconController : UIViewController
 + (instancetype)sharedInstance;
 - (SBIconModel *)model;
+- (BOOL)isEditing;
+- (void)setIsEditing:(BOOL)editing;
+- (void)setIsEditing:(BOOL)editing animated:(BOOL)animated;
 @end
 
 @interface SBIconImageView : UIView

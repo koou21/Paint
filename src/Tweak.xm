@@ -5,6 +5,7 @@
 #import "../headers/IconHeaders.h"
 #import "CIPreferences.h"
 #import "CIconProcessor.h"
+#import "CIHomeEditor.h"
 
 #pragma mark - Helpers & Live Registry
 
@@ -76,7 +77,7 @@ static void CIUpdateClockHandsForView(id clockView) {
             accentColor = [UIColor colorWithRed:1.0f green:0.58f blue:0.0f alpha:1.0f];
         } else if (prefs.mode == CIIconModeTinted) {
             handColor = [prefs resolvedTintColor];
-            accentColor = [prefs resolvedTintColor];
+            accentColor = [UIColor whiteColor];
         } else {
             handColor = [UIColor colorWithWhite:0.12f alpha:1.0f];
             accentColor = [UIColor colorWithRed:0.85f green:0.20f blue:0.16f alpha:1.0f];
@@ -90,9 +91,48 @@ static void CIUpdateClockHandsForView(id clockView) {
     if ([redDot isKindOfClass:[CALayer class]]) redDot.backgroundColor = accentColor.CGColor;
 }
 
-static void CIRefreshAllIcons(void) {
+static void CIReloadSingleIcon(SBIcon *icon) {
+    if (!icon) return;
+    if ([icon respondsToSelector:@selector(reloadIconImagePurgingImageCache:)]) {
+        [icon reloadIconImagePurgingImageCache:YES];
+    } else {
+        if ([icon respondsToSelector:@selector(purgeCachedImages)]) {
+            [icon purgeCachedImages];
+        }
+        if ([icon respondsToSelector:@selector(reloadIconImage)]) {
+            [icon reloadIconImage];
+        }
+    }
+}
+
+static void CIRefreshIcons(BOOL visibleOnly) {
     void (^refresh)(void) = ^{
         [[CIconProcessor sharedProcessor] clearCache];
+        Class clockCls = NSClassFromString(@"SBClockApplicationIconImageView");
+
+        if (visibleOnly) {
+            if (gTrackedIconViews) {
+                NSMutableSet *reloadedIcons = [NSMutableSet set];
+                for (SBIconImageView *iv in [gTrackedIconViews allObjects]) {
+                    if (!iv.window || iv.hidden || iv.alpha < 0.01f) continue;
+                    SBIcon *icon = iv.icon;
+                    if (icon && ![reloadedIcons containsObject:icon]) {
+                        [reloadedIcons addObject:icon];
+                        CIReloadSingleIcon(icon);
+                    }
+                    if ([iv respondsToSelector:@selector(_clearCachedImages)]) {
+                        [iv _clearCachedImages];
+                    }
+                    if ([iv respondsToSelector:@selector(updateImageAnimated:)]) {
+                        [iv updateImageAnimated:NO];
+                    }
+                    if (clockCls && [iv isKindOfClass:clockCls]) {
+                        CIUpdateClockHandsForView(iv);
+                    }
+                }
+            }
+            return;
+        }
 
         Class ctrlCls = NSClassFromString(@"SBIconController");
         if (ctrlCls && [ctrlCls respondsToSelector:@selector(sharedInstance)]) {
@@ -102,23 +142,13 @@ static void CIRefreshAllIcons(void) {
                 if (model && [model respondsToSelector:@selector(leafIcons)]) {
                     NSArray *icons = [model leafIcons];
                     for (SBIcon *icon in icons) {
-                        if ([icon respondsToSelector:@selector(reloadIconImagePurgingImageCache:)]) {
-                            [icon reloadIconImagePurgingImageCache:YES];
-                        } else {
-                            if ([icon respondsToSelector:@selector(purgeCachedImages)]) {
-                                [icon purgeCachedImages];
-                            }
-                            if ([icon respondsToSelector:@selector(reloadIconImage)]) {
-                                [icon reloadIconImage];
-                            }
-                        }
+                        CIReloadSingleIcon(icon);
                     }
                 }
             }
         }
 
         if (gTrackedIconViews) {
-            Class clockCls = NSClassFromString(@"SBClockApplicationIconImageView");
             for (SBIconImageView *iv in [gTrackedIconViews allObjects]) {
                 if ([iv respondsToSelector:@selector(_clearCachedImages)]) {
                     [iv _clearCachedImages];
@@ -144,6 +174,28 @@ static void CIRefreshAllIcons(void) {
 
 %group SpringBoardHooks
 
+%hook SBIconController
+
+- (void)setIsEditing:(BOOL)editing {
+    %orig;
+    BOOL actualEditing = [self respondsToSelector:@selector(isEditing)] ? [self isEditing] : editing;
+    [[CIHomeEditorManager sharedManager] setHomeEditingActive:actualEditing];
+}
+
+- (void)setIsEditing:(BOOL)editing animated:(BOOL)animated {
+    %orig;
+    BOOL actualEditing = [self respondsToSelector:@selector(isEditing)] ? [self isEditing] : editing;
+    [[CIHomeEditorManager sharedManager] setHomeEditingActive:actualEditing];
+}
+
+- (void)setIsEditing:(BOOL)editing withFeedbackBehavior:(id)behavior {
+    %orig;
+    BOOL actualEditing = [self respondsToSelector:@selector(isEditing)] ? [self isEditing] : editing;
+    [[CIHomeEditorManager sharedManager] setHomeEditingActive:actualEditing];
+}
+
+%end
+
 %hook SBApplicationIcon
 
 - (UIImage *)generateIconImage:(int)format {
@@ -153,13 +205,18 @@ static void CIRefreshAllIcons(void) {
         return orig;
     }
 
+    // Always let SBCalendarApplicationIcon's own hook handle the final composited Calendar image
+    // so [super generateIconImage:] doesn't alter its blank canvas before the date is drawn!
     Class calCls = NSClassFromString(@"SBCalendarApplicationIcon");
-    if (calCls && [self isKindOfClass:calCls] && !prefs.themeLiveIcons) {
+    if (calCls && [self isKindOfClass:calCls]) {
         return orig;
     }
 
     NSString *key = [NSString stringWithFormat:@"sb_gen_%@_%d", CIBundleIDForIcon(self), format];
-    return [[CIconProcessor sharedProcessor] processedImageFromImage:orig cacheKey:key preferences:prefs];
+    return [[CIconProcessor sharedProcessor] processedImageFromImage:orig
+                                                            cacheKey:key
+                                                         preferences:prefs
+                                                  ensureSquircleMask:YES];
 }
 
 - (UIImage *)getUnmaskedIconImage:(int)format {
@@ -169,13 +226,18 @@ static void CIRefreshAllIcons(void) {
         return orig;
     }
 
+    // Never alter SBCalendarApplicationIcon's raw unmasked base bitmap so SpringBoard's
+    // live Calendar renderer & squircle masking never lose rounded corners!
     Class calCls = NSClassFromString(@"SBCalendarApplicationIcon");
-    if (calCls && [self isKindOfClass:calCls] && !prefs.themeLiveIcons) {
+    if (calCls && [self isKindOfClass:calCls]) {
         return orig;
     }
 
     NSString *key = [NSString stringWithFormat:@"sb_unm_%@_%d", CIBundleIDForIcon(self), format];
-    return [[CIconProcessor sharedProcessor] processedImageFromImage:orig cacheKey:key preferences:prefs];
+    return [[CIconProcessor sharedProcessor] processedImageFromImage:orig
+                                                            cacheKey:key
+                                                         preferences:prefs
+                                                  ensureSquircleMask:NO];
 }
 
 %end
@@ -189,17 +251,10 @@ static void CIRefreshAllIcons(void) {
         return orig;
     }
     NSString *key = [NSString stringWithFormat:@"sb_cal_%d", format];
-    return [[CIconProcessor sharedProcessor] processedImageFromImage:orig cacheKey:key preferences:prefs];
-}
-
-- (UIImage *)getUnmaskedIconImage:(int)format {
-    UIImage *orig = %orig;
-    CIPreferences *prefs = [CIPreferences sharedPreferences];
-    if (!prefs.enabled || !prefs.themeLiveIcons || !orig) {
-        return orig;
-    }
-    NSString *key = [NSString stringWithFormat:@"sb_cal_unm_%d", format];
-    return [[CIconProcessor sharedProcessor] processedImageFromImage:orig cacheKey:key preferences:prefs];
+    return [[CIconProcessor sharedProcessor] processedImageFromImage:orig
+                                                            cacheKey:key
+                                                         preferences:prefs
+                                                  ensureSquircleMask:YES];
 }
 
 %end
@@ -235,7 +290,10 @@ static void CIRefreshAllIcons(void) {
     }
 
     NSString *key = [NSString stringWithFormat:@"iv_%@_%p", CIBundleIDForIcon(self.icon), orig];
-    return [[CIconProcessor sharedProcessor] processedImageFromImage:orig cacheKey:key preferences:prefs];
+    return [[CIconProcessor sharedProcessor] processedImageFromImage:orig
+                                                            cacheKey:key
+                                                         preferences:prefs
+                                                  ensureSquircleMask:YES];
 }
 
 %end
@@ -271,10 +329,17 @@ static void CIRefreshAllIcons(void) {
         return orig;
     }
 
-    // Only apply to standard app icon formats (skip tiny 0/1 settings table icons if unwanted? Actually format 0 is 29pt Settings icon, format 2 is 60pt Home icon, format 10 is Switcher/Spotlight)
-    // Apply cleanly to all standard app icons including Spotlight, App Switcher, and Notifications!
+    // Do not intercept raw unmasked format requests (format >= 10) for Calendar so its
+    // live composited icon keeps its proper iOS squircle mask.
+    if (format >= 10 && [bundleIdentifier isEqualToString:@"com.apple.mobilecal"]) {
+        return orig;
+    }
+
     NSString *key = [NSString stringWithFormat:@"ui_%@_%d_%.0f", bundleIdentifier, format, (double)scale];
-    return [[CIconProcessor sharedProcessor] processedImageFromImage:orig cacheKey:key preferences:prefs];
+    return [[CIconProcessor sharedProcessor] processedImageFromImage:orig
+                                                            cacheKey:key
+                                                         preferences:prefs
+                                                  ensureSquircleMask:(format < 10)];
 }
 
 %end
@@ -288,11 +353,19 @@ static void CIRefreshAllIcons(void) {
         [CIPreferences sharedPreferences];
         [CIconProcessor sharedProcessor];
 
+        if (NSClassFromString(@"SBIconController") != Nil) {
+            CIHomeEditorManager *editor = [CIHomeEditorManager sharedManager];
+            editor.onRefreshIcons = ^(BOOL visibleOnly) {
+                CIRefreshIcons(visibleOnly);
+            };
+        }
+
         [[NSNotificationCenter defaultCenter] addObserverForName:kCIPrefsDidReloadLocalNotification
                                                           object:nil
                                                            queue:[NSOperationQueue mainQueue]
                                                       usingBlock:^(NSNotification *note) {
-                                                          CIRefreshAllIcons();
+                                                          [[CIHomeEditorManager sharedManager] syncFromPreferences];
+                                                          CIRefreshIcons(NO);
                                                       }];
 
         if (NSClassFromString(@"SBIconImageView") != Nil) {
@@ -302,7 +375,7 @@ static void CIRefreshAllIcons(void) {
             %init(UIKitIconHooks);
         }
 
-        NSLog(@"[Paint] Initialized (iOS %@, SB=%d, mode=%ld)",
+        NSLog(@"[Paint] Initialized v1.1.0 (iOS %@, SB=%d, mode=%ld)",
               [[UIDevice currentDevice] systemVersion],
               NSClassFromString(@"SBIconImageView") != Nil,
               (long)[CIPreferences sharedPreferences].mode);

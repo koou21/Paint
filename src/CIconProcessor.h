@@ -14,4 +14,9 @@
                             cacheKey:(NSString *)cacheKey
                          preferences:(CIPreferences *)prefs;
 
+- (UIImage *)processedImageFromImage:(UIImage *)image
+                            cacheKey:(NSString *)cacheKey
+                         preferences:(CIPreferences *)prefs
+                  ensureSquircleMask:(BOOL)ensureSquircleMask;
+
 @end

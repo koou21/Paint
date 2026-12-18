@@ -7,9 +7,11 @@
 "MODE_DIMMED" = "Escurecido (Cores Originais)";
 
 "TINT_SECTION" = "Cor do Modo Tingido";
-"TINT_FOOTER" = "Escolha uma cor pronta ou ajuste os sliders Vermelho/Verde/Azul para tingir os ícones em tempo real.";
+"TINT_FOOTER" = "Arraste a barra de cores ou a barra de vividez para ver a cor mudando em tempo real, ou escolha uma cor pronta abaixo.";
+"COLOR_BAR_HUE" = "Espectro de Cor";
+"COLOR_BAR_SATURATION" = "Vividez / Saturação";
 "COLOR_PRESET" = "Cor Predefinida";
-"PRESET_CUSTOM" = "Personalizada (Sliders RGB)";
+"PRESET_CUSTOM" = "Cor Personalizada";
 "PRESET_IOS_BLUE" = "Azul iOS";
 "PRESET_SKY_CYAN" = "Ciano Celeste";
 "PRESET_MINT" = "Menta";
@@ -31,8 +33,9 @@
 "SUBTLE_BRAND_GLOW" = "Brilho Sutil da Cor do App no Fundo";
 "DARKNESS_INTENSITY" = "Intensidade do Escuro";
 
-"SCOPE_SECTION" = "Alcance";
-"SCOPE_FOOTER" = "Escolha se o Paint também aplica o tema aos ícones dinâmicos (Calendário e Relógio), Spotlight e Seletor de Apps.";
+"SCOPE_SECTION" = "Tela Inicial e Alcance";
+"SCOPE_FOOTER" = "Segure na Tela Inicial (modo de edição) para tocar no botão de Pincel e mudar o estilo e a cor dos ícones ao vivo em tempo real.";
+"SHOW_HOME_EDITOR" = "Botão de Pincel na Tela Inicial";
 "THEME_LIVE_ICONS" = "Aplicar no Calendário e Relógio";
 "THEME_SYSTEM_SURFACES" = "Aplicar no Spotlight e Seletor de Apps";
 
@@ -45,7 +48,7 @@
 
 "PREVIEW_DISABLED" = "Paint Desativado (Ícones Originais)";
 "PREVIEW_DARK" = "Prévia ao Vivo — Modo Escuro (iOS 18)";
-"PREVIEW_TINTED" = "Prévia ao Vivo — Modo Tingido (iOS 18)";
+"PREVIEW_TINTED" = "Prévia ao Vivo — Tingido";
 "PREVIEW_DIMMED" = "Prévia ao Vivo — Ícones Escurecidos";
 "RESET_CONFIRM_TITLE" = "Restaurar Ajustes";
 "RESET_CONFIRM_MSG" = "Restaurar todos os ajustes do Paint para os valores padrão?";

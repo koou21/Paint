@@ -1,6 +1,8 @@
 #import "CIconProcessor.h"
 #import <objc/runtime.h>
 #import <math.h>
+#import <stdlib.h>
+#import <string.h>
 
 static const void *kCIProcessedRevisionKey = &kCIProcessedRevisionKey;
 
@@ -15,7 +17,9 @@ static inline float lerpf(float a, float b, float t) {
 }
 
 static inline float smoothstepf(float edge0, float edge1, float x) {
-    float t = clampf01((x - edge0) / (edge1 - edge0));
+    float denom = edge1 - edge0;
+    if (fabsf(denom) < 1e-6f) return (x >= edge1) ? 1.0f : 0.0f;
+    float t = clampf01((x - edge0) / denom);
     return t * t * (3.0f - 2.0f * t);
 }
 
@@ -34,6 +38,25 @@ static inline float perceptualDist255(float r1, float g1, float b1, float r2, fl
     float dg = g1 - g2;
     float db = b1 - b2;
     return sqrtf(0.299f * dr * dr + 0.587f * dg * dg + 0.114f * db * db) * 1.45f;
+}
+
+static inline void unpremultiplyPixel(const uint8_t *px, float *outR, float *outG, float *outB, uint8_t *outA) {
+    uint8_t a = px[3];
+    if (outA) *outA = a;
+    if (a == 0) {
+        *outR = *outG = *outB = 0.0f;
+        return;
+    }
+    if (a == 255) {
+        *outR = (float)px[0];
+        *outG = (float)px[1];
+        *outB = (float)px[2];
+        return;
+    }
+    float invA = 255.0f / (float)a;
+    *outR = fminf(255.0f, (float)px[0] * invA);
+    *outG = fminf(255.0f, (float)px[1] * invA);
+    *outB = fminf(255.0f, (float)px[2] * invA);
 }
 
 static void rgbToHsv(float r, float g, float b, float *h, float *s, float *v) {
@@ -75,20 +98,40 @@ static void hsvToRgb(float h, float s, float v, float *r, float *g, float *b) {
     *b = clampf01(b1 + m);
 }
 
-typedef struct {
-    float r, g, b;
-    int count;
-} CIRGBBucket;
+// Perceptual tonal function for Tinted mode: separates warm hues (red/orange/yellow)
+// from cool hues (cyan/blue/purple) so overlapping petals (Photos) and red-on-blue
+// needles (Safari) stay unmistakably distinct even in monochrome tint!
+static inline float computeTintedTone(float r, float g, float b) {
+    float lum = rgbLuma(r, g, b);
+    float fh, fs, fv;
+    rgbToHsv(r, g, b, &fh, &fs, &fv);
+    float angle = fh * 6.2831853f;
+    float hueShift = (0.185f * cosf(angle - 0.62f) + 0.060f * sinf(2.0f * angle)) * fs;
+    return clampf01(lum * 0.80f + 0.10f + hueShift);
+}
 
-static void findDominantColor(const uint8_t *rgba, int w, int h,
-                              int x0, int x1, int y0, int y1,
-                              float *outR, float *outG, float *outB,
-                              int *outTotalOpaque) {
-    // 16x16x16 color histogram = 4096 bins
-    uint16_t counts[4096];
-    memset(counts, 0, sizeof(counts));
-    int total = 0;
+// 3-stop high-contrast tint ramp: deep tint shadow -> vivid tint -> luminous specular highlight
+static inline void mapTintRamp(float nt, float tR, float tG, float tB,
+                               float *outR, float *outG, float *outB) {
+    nt = clampf01(nt);
+    if (nt <= 0.56f) {
+        float k = nt / 0.56f;
+        float scale = lerpf(0.26f, 0.98f, k);
+        *outR = clampf01(tR * scale);
+        *outG = clampf01(tG * scale);
+        *outB = clampf01(tB * scale);
+    } else {
+        float k = (nt - 0.56f) / 0.44f;
+        float hi = k * k * 0.68f + k * 0.08f; // smooth luminous rise up to 0.76 white mix
+        *outR = clampf01(lerpf(tR * 0.98f, 1.0f, hi));
+        *outG = clampf01(lerpf(tG * 0.98f, 1.0f, hi));
+        *outB = clampf01(lerpf(tB * 0.98f, 1.0f, hi));
+    }
+}
 
+static void accumulateRegionHistogram(const uint8_t *rgba, int w, int h,
+                                      int x0, int x1, int y0, int y1,
+                                      uint16_t counts[4096], int *ioTotal) {
     if (x0 < 0) x0 = 0;
     if (y0 < 0) y0 = 0;
     if (x1 > w) x1 = w;
@@ -98,16 +141,24 @@ static void findDominantColor(const uint8_t *rgba, int w, int h,
         const uint8_t *row = rgba + (size_t)y * (size_t)w * 4;
         for (int x = x0; x < x1; x++) {
             uint8_t a = row[x * 4 + 3];
-            if (a < 230) continue;
-            float invA = 255.0f / (float)a;
-            int r = (int)fminf(255.0f, row[x * 4 + 0] * invA);
-            int g = (int)fminf(255.0f, row[x * 4 + 1] * invA);
-            int b = (int)fminf(255.0f, row[x * 4 + 2] * invA);
-            int idx = ((r >> 4) << 8) | ((g >> 4) << 4) | (b >> 4);
+            if (a < 238) continue;
+            float r, g, b;
+            unpremultiplyPixel(row + x * 4, &r, &g, &b, NULL);
+            int idx = (((int)r >> 4) << 8) | (((int)g >> 4) << 4) | ((int)b >> 4);
             if (counts[idx] < 65535) counts[idx]++;
-            total++;
+            (*ioTotal)++;
         }
     }
+}
+
+static void findDominantColor(const uint8_t *rgba, int w, int h,
+                              int x0, int x1, int y0, int y1,
+                              float *outR, float *outG, float *outB,
+                              int *outTotalOpaque) {
+    uint16_t counts[4096];
+    memset(counts, 0, sizeof(counts));
+    int total = 0;
+    accumulateRegionHistogram(rgba, w, h, x0, x1, y0, y1, counts, &total);
 
     *outTotalOpaque = total;
     if (total == 0) {
@@ -128,18 +179,20 @@ static void findDominantColor(const uint8_t *rgba, int w, int h,
     float estG = (float)(((bestIdx >> 4) & 0xF) * 16 + 8);
     float estB = (float)((bestIdx & 0xF) * 16 + 8);
 
-    // Refine dominant color by averaging nearby samples within distance 28
     double sumR = 0, sumG = 0, sumB = 0;
     int nearCount = 0;
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 > w) x1 = w;
+    if (y1 > h) y1 = h;
+
     for (int y = y0; y < y1; y++) {
         const uint8_t *row = rgba + (size_t)y * (size_t)w * 4;
         for (int x = x0; x < x1; x++) {
             uint8_t a = row[x * 4 + 3];
-            if (a < 230) continue;
-            float invA = 255.0f / (float)a;
-            float r = fminf(255.0f, row[x * 4 + 0] * invA);
-            float g = fminf(255.0f, row[x * 4 + 1] * invA);
-            float b = fminf(255.0f, row[x * 4 + 2] * invA);
+            if (a < 238) continue;
+            float r, g, b;
+            unpremultiplyPixel(row + x * 4, &r, &g, &b, NULL);
             if (perceptualDist255(r, g, b, estR, estG, estB) <= 28.0f) {
                 sumR += r;
                 sumG += g;
@@ -158,6 +211,116 @@ static void findDominantColor(const uint8_t *rgba, int w, int h,
         *outG = estG;
         *outB = estB;
     }
+}
+
+static void findPerimeterDominantColor(const uint8_t *rgba, int w, int h,
+                                       int xInset, int yTop0, int yTop1, int yBot0, int yBot1,
+                                       int yInset, int xLeft0, int xLeft1, int xRight0, int xRight1,
+                                       float *outR, float *outG, float *outB,
+                                       int *outTotalOpaque) {
+    uint16_t counts[4096];
+    memset(counts, 0, sizeof(counts));
+    int total = 0;
+
+    accumulateRegionHistogram(rgba, w, h, xInset, w - xInset, yTop0, yTop1, counts, &total);
+    accumulateRegionHistogram(rgba, w, h, xInset, w - xInset, yBot0, yBot1, counts, &total);
+    accumulateRegionHistogram(rgba, w, h, xLeft0, xLeft1, yInset, h - yInset, counts, &total);
+    accumulateRegionHistogram(rgba, w, h, xRight0, xRight1, yInset, h - yInset, counts, &total);
+
+    *outTotalOpaque = total;
+    if (total == 0) {
+        *outR = *outG = *outB = 0.0f;
+        return;
+    }
+
+    int bestIdx = 0;
+    int bestCount = 0;
+    for (int i = 0; i < 4096; i++) {
+        if (counts[i] > bestCount) {
+            bestCount = counts[i];
+            bestIdx = i;
+        }
+    }
+
+    float estR = (float)(((bestIdx >> 8) & 0xF) * 16 + 8);
+    float estG = (float)(((bestIdx >> 4) & 0xF) * 16 + 8);
+    float estB = (float)((bestIdx & 0xF) * 16 + 8);
+
+    double sumR = 0, sumG = 0, sumB = 0;
+    int nearCount = 0;
+
+    int rects[4][4] = {
+        { xInset, w - xInset, yTop0, yTop1 },
+        { xInset, w - xInset, yBot0, yBot1 },
+        { xLeft0, xLeft1, yInset, h - yInset },
+        { xRight0, xRight1, yInset, h - yInset }
+    };
+
+    for (int ri = 0; ri < 4; ri++) {
+        int rx0 = rects[ri][0] < 0 ? 0 : rects[ri][0];
+        int rx1 = rects[ri][1] > w ? w : rects[ri][1];
+        int ry0 = rects[ri][2] < 0 ? 0 : rects[ri][2];
+        int ry1 = rects[ri][3] > h ? h : rects[ri][3];
+        for (int y = ry0; y < ry1; y++) {
+            const uint8_t *row = rgba + (size_t)y * (size_t)w * 4;
+            for (int x = rx0; x < rx1; x++) {
+                uint8_t a = row[x * 4 + 3];
+                if (a < 238) continue;
+                float r, g, b;
+                unpremultiplyPixel(row + x * 4, &r, &g, &b, NULL);
+                if (perceptualDist255(r, g, b, estR, estG, estB) <= 28.0f) {
+                    sumR += r;
+                    sumG += g;
+                    sumB += b;
+                    nearCount++;
+                }
+            }
+        }
+    }
+
+    if (nearCount > 0) {
+        *outR = (float)(sumR / nearCount);
+        *outG = (float)(sumG / nearCount);
+        *outB = (float)(sumB / nearCount);
+    } else {
+        *outR = estR;
+        *outG = estG;
+        *outB = estB;
+    }
+}
+
+static inline void evalBgModel(BOOL isVertGrad,
+                               float topR, float topG, float topB,
+                               float botR, float botG, float botB,
+                               float flatR, float flatG, float flatB,
+                               int y, int h,
+                               float *outR, float *outG, float *outB) {
+    if (isVertGrad) {
+        float ty = (h > 1) ? ((float)y / (float)(h - 1)) : 0.0f;
+        *outR = lerpf(topR, botR, ty);
+        *outG = lerpf(topG, botG, ty);
+        *outB = lerpf(topB, botB, ty);
+    } else {
+        *outR = flatR;
+        *outG = flatG;
+        *outB = flatB;
+    }
+}
+
+static UIImage *CIApplyContinuousSquircleMask(UIImage *image) {
+    if (!image) return nil;
+    CGSize size = image.size;
+    if (size.width <= 0.0f || size.height <= 0.0f) return image;
+
+    UIGraphicsBeginImageContextWithOptions(size, NO, image.scale);
+    CGRect rect = CGRectMake(0.0f, 0.0f, size.width, size.height);
+    CGFloat radius = MIN(size.width, size.height) * 0.2237f;
+    UIBezierPath *path = [UIBezierPath bezierPathWithRoundedRect:rect cornerRadius:radius];
+    [path addClip];
+    [image drawInRect:rect];
+    UIImage *masked = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return masked ?: image;
 }
 
 @interface CIconProcessor ()
@@ -180,7 +343,7 @@ static void findDominantColor(const uint8_t *rgba, int w, int h,
     self = [super init];
     if (self) {
         _imageCache = [[NSCache alloc] init];
-        _imageCache.countLimit = 180;
+        _imageCache.countLimit = 200;
         _cachedRevision = NSUIntegerMax;
         [[NSNotificationCenter defaultCenter] addObserver:self
                                                  selector:@selector(clearCache)
@@ -218,6 +381,16 @@ static void findDominantColor(const uint8_t *rgba, int w, int h,
 - (UIImage *)processedImageFromImage:(UIImage *)image
                             cacheKey:(NSString *)cacheKey
                          preferences:(CIPreferences *)prefs {
+    return [self processedImageFromImage:image
+                                cacheKey:cacheKey
+                             preferences:prefs
+                      ensureSquircleMask:NO];
+}
+
+- (UIImage *)processedImageFromImage:(UIImage *)image
+                            cacheKey:(NSString *)cacheKey
+                         preferences:(CIPreferences *)prefs
+                  ensureSquircleMask:(BOOL)ensureSquircleMask {
     if (!image || !image.CGImage) {
         return image;
     }
@@ -242,8 +415,8 @@ static void findDominantColor(const uint8_t *rgba, int w, int h,
 
     NSString *fullKey = nil;
     if (cacheKey.length > 0) {
-        fullKey = [NSString stringWithFormat:@"%@|%dx%d@%.0f|%lu",
-                   cacheKey, w, h, (double)image.scale, (unsigned long)rev];
+        fullKey = [NSString stringWithFormat:@"%@|%dx%d@%.0f|m%d|%lu",
+                   cacheKey, w, h, (double)image.scale, ensureSquircleMask ? 1 : 0, (unsigned long)rev];
         @synchronized (self) {
             if (self.cachedRevision != rev) {
                 [self.imageCache removeAllObjects];
@@ -256,8 +429,9 @@ static void findDominantColor(const uint8_t *rgba, int w, int h,
         }
     }
 
+    size_t pixelCount = (size_t)w * (size_t)h;
     size_t bytesPerRow = (size_t)w * 4;
-    uint8_t *buf = (uint8_t *)calloc((size_t)h, bytesPerRow);
+    uint8_t *buf = (uint8_t *)calloc(pixelCount, 4);
     if (!buf) {
         return image;
     }
@@ -273,138 +447,440 @@ static void findDominantColor(const uint8_t *rgba, int w, int h,
 
     CGContextDrawImage(ctx, CGRectMake(0, 0, w, h), cgImg);
 
-    // 1. Sample top and bottom opaque edge bands (inset safely inside iOS squircle)
-    float topR = 0, topG = 0, topB = 0;
-    float botR = 0, botG = 0, botB = 0;
-    int topCnt = 0, botCnt = 0;
+    // Check whether the source bitmap has opaque corners (e.g. unmasked Calendar icon)
+    uint8_t aTL = buf[3];
+    uint8_t aTR = buf[(size_t)(w - 1) * 4 + 3];
+    uint8_t aBL = buf[(size_t)(h - 1) * bytesPerRow + 3];
+    uint8_t aBR = buf[((size_t)(h - 1) * (size_t)w + (size_t)(w - 1)) * 4 + 3];
+    BOOL needsSquircleMask = ensureSquircleMask && (aTL >= 200 && aTR >= 200 && aBL >= 200 && aBR >= 200);
 
-    int xInset = (int)(w * 0.22f);
-    int yTop0 = (int)(h * 0.03f);
-    int yTop1 = (int)(h * 0.11f);
-    if (yTop1 <= yTop0) yTop1 = yTop0 + 1;
-    int yBot0 = (int)(h * 0.89f);
-    int yBot1 = (int)(h * 0.97f);
-    if (yBot1 <= yBot0) yBot0 = yBot1 - 1;
+    // 1. Sample all 4 edge bands safely inside the squircle corner radius
+    int xInset = (int)(w * 0.24f);
+    int yInset = (int)(h * 0.24f);
+    int bandH = (int)fmaxf(2.0f, h * 0.08f);
+    int bandW = (int)fmaxf(2.0f, w * 0.08f);
+    int padY = (int)fmaxf(1.0f, h * 0.03f);
+    int padX = (int)fmaxf(1.0f, w * 0.03f);
+
+    int yTop0 = padY, yTop1 = padY + bandH;
+    int yBot0 = h - padY - bandH, yBot1 = h - padY;
+    int xLeft0 = padX, xLeft1 = padX + bandW;
+    int xRight0 = w - padX - bandW, xRight1 = w - padX;
+
+    float topR = 0, topG = 0, topB = 0; int topCnt = 0;
+    float botR = 0, botG = 0, botB = 0; int botCnt = 0;
+    float leftR = 0, leftG = 0, leftB = 0; int leftCnt = 0;
+    float rightR = 0, rightG = 0, rightB = 0; int rightCnt = 0;
+    float periR = 0, periG = 0, periB = 0; int periCnt = 0;
 
     findDominantColor(buf, w, h, xInset, w - xInset, yTop0, yTop1, &topR, &topG, &topB, &topCnt);
     findDominantColor(buf, w, h, xInset, w - xInset, yBot0, yBot1, &botR, &botG, &botB, &botCnt);
+    findDominantColor(buf, w, h, xLeft0, xLeft1, yInset, h - yInset, &leftR, &leftG, &leftB, &leftCnt);
+    findDominantColor(buf, w, h, xRight0, xRight1, yInset, h - yInset, &rightR, &rightG, &rightB, &rightCnt);
+    findPerimeterDominantColor(buf, w, h,
+                               xInset, yTop0, yTop1, yBot0, yBot1,
+                               yInset, xLeft0, xLeft1, xRight0, xRight1,
+                               &periR, &periG, &periB, &periCnt);
 
-    // If top and bottom colors are nearly equal, snap to flat background
-    if (perceptualDist255(topR, topG, topB, botR, botG, botB) < 12.0f) {
-        float mr = 0.5f * (topR + botR);
-        float mg = 0.5f * (topG + botG);
-        float mb = 0.5f * (topB + botB);
-        topR = botR = mr;
-        topG = botG = mg;
-        topB = botB = mb;
+    // Distinguish true smooth vertical gradient (App Store, Messages, Settings)
+    // from split-header icons like Notes (yellow top + white sides & bottom)!
+    float dTopBot = perceptualDist255(topR, topG, topB, botR, botG, botB);
+    float dLeftRight = perceptualDist255(leftR, leftG, leftB, rightR, rightG, rightB);
+    float midTBR = 0.5f * (topR + botR);
+    float midTBG = 0.5f * (topG + botG);
+    float midTBB = 0.5f * (topB + botB);
+    float dLeftMid = perceptualDist255(leftR, leftG, leftB, midTBR, midTBG, midTBB);
+    float dRightMid = perceptualDist255(rightR, rightG, rightB, midTBR, midTBG, midTBB);
+
+    BOOL isVertGrad = (topCnt > 0 && botCnt > 0 && leftCnt > 0 && rightCnt > 0 &&
+                       dTopBot >= 14.0f &&
+                       dLeftRight <= 34.0f &&
+                       dLeftMid <= 36.0f &&
+                       dRightMid <= 36.0f);
+
+    float flatR = periR, flatG = periG, flatB = periB;
+    if (!isVertGrad && dTopBot < 14.0f && topCnt > 0 && botCnt > 0 &&
+        perceptualDist255(topR, topG, topB, periR, periG, periB) < 20.0f) {
+        flatR = periR;
+        flatG = periG;
+        flatB = periB;
     }
 
-    // Measure how consistently all 4 edges match the vertical background model bg(y)
+    // Measure how much of the 4-edge perimeter matches our background model
     int borderTotal = 0;
     int borderMatch = 0;
-    int sideInsetY = (int)(h * 0.20f);
-    int sideBandW = (int)fmaxf(2.0f, w * 0.08f);
-
-    for (int y = 0; y < h; y++) {
-        float ty = (h > 1) ? ((float)y / (float)(h - 1)) : 0.0f;
-        float bgR = lerpf(topR, botR, ty);
-        float bgG = lerpf(topG, botG, ty);
-        float bgB = lerpf(topB, botB, ty);
-        const uint8_t *row = buf + (size_t)y * bytesPerRow;
-
-        BOOL inTopOrBot = (y >= yTop0 && y < yTop1) || (y >= yBot0 && y < yBot1);
-        BOOL inSideY = (y >= sideInsetY && y < h - sideInsetY);
-        if (!inTopOrBot && !inSideY) continue;
-
-        for (int x = 0; x < w; x++) {
-            BOOL sample = NO;
-            if (inTopOrBot && x >= xInset && x < w - xInset) sample = YES;
-            else if (inSideY && (x < sideBandW || x >= w - sideBandW)) sample = YES;
-            if (!sample) continue;
-
-            uint8_t a = row[x * 4 + 3];
-            if (a < 230) continue;
-            float invA = 255.0f / (float)a;
-            float r = fminf(255.0f, row[x * 4 + 0] * invA);
-            float g = fminf(255.0f, row[x * 4 + 1] * invA);
-            float b = fminf(255.0f, row[x * 4 + 2] * invA);
-            borderTotal++;
-            if (perceptualDist255(r, g, b, bgR, bgG, bgB) <= 36.0f) {
-                borderMatch++;
-            }
-        }
-    }
-
-    float borderCoverage = (borderTotal > 0) ? ((float)borderMatch / (float)borderTotal) : 0.0f;
-    BOOL hasUniformBG = (borderCoverage >= 0.56f && topCnt > 0 && botCnt > 0);
-
-    float midBgR = 0.5f * (topR + botR) / 255.0f;
-    float midBgG = 0.5f * (topG + botG) / 255.0f;
-    float midBgB = 0.5f * (topB + botB) / 255.0f;
-    float bgLuma = rgbLuma(midBgR, midBgG, midBgB);
-    float bgSat = rgbSat(midBgR, midBgG, midBgB);
-
-    BOOL isLightBG = hasUniformBG && (bgLuma >= 0.68f && bgSat < 0.25f);
-    BOOL isColorBG = hasUniformBG && !isLightBG && (bgSat >= 0.22f && bgLuma >= 0.16f);
-    BOOL isDarkBG = hasUniformBG && !isLightBG && !isColorBG;
-
-    // 2. Analyze foreground pixels & build luminance histogram (for tinted duotone & color-swap)
-    double fgSatSum = 0.0;
-    double fgLumaSum = 0.0;
-    int fgCount = 0;
-    int lumHist[64];
-    memset(lumHist, 0, sizeof(lumHist));
-    int opaqueCount = 0;
-
-    for (int y = 0; y < h; y++) {
-        float ty = (h > 1) ? ((float)y / (float)(h - 1)) : 0.0f;
-        float bgR = lerpf(topR, botR, ty);
-        float bgG = lerpf(topG, botG, ty);
-        float bgB = lerpf(topB, botB, ty);
-        const uint8_t *row = buf + (size_t)y * bytesPerRow;
-
-        for (int x = 0; x < w; x++) {
-            uint8_t a = row[x * 4 + 3];
-            if (a < 24) continue;
-            float invA = 255.0f / (float)a;
-            float r255 = fminf(255.0f, row[x * 4 + 0] * invA);
-            float g255 = fminf(255.0f, row[x * 4 + 1] * invA);
-            float b255 = fminf(255.0f, row[x * 4 + 2] * invA);
-            float r = r255 / 255.0f;
-            float g = g255 / 255.0f;
-            float b = b255 / 255.0f;
-            float lum = rgbLuma(r, g, b);
-
-            int bin = (int)(lum * 63.0f);
-            if (bin < 0) bin = 0;
-            if (bin > 63) bin = 63;
-            lumHist[bin]++;
-            opaqueCount++;
-
-            if (hasUniformBG) {
-                float d = perceptualDist255(r255, g255, b255, bgR, bgG, bgB);
-                if (d > 48.0f) {
-                    fgSatSum += rgbSat(r, g, b);
-                    fgLumaSum += lum;
-                    fgCount++;
+    int rects[4][4] = {
+        { xInset, w - xInset, yTop0, yTop1 },
+        { xInset, w - xInset, yBot0, yBot1 },
+        { xLeft0, xLeft1, yInset, h - yInset },
+        { xRight0, xRight1, yInset, h - yInset }
+    };
+    for (int ri = 0; ri < 4; ri++) {
+        int rx0 = rects[ri][0] < 0 ? 0 : rects[ri][0];
+        int rx1 = rects[ri][1] > w ? w : rects[ri][1];
+        int ry0 = rects[ri][2] < 0 ? 0 : rects[ri][2];
+        int ry1 = rects[ri][3] > h ? h : rects[ri][3];
+        for (int y = ry0; y < ry1; y++) {
+            float bgR, bgG, bgB;
+            evalBgModel(isVertGrad, topR, topG, topB, botR, botG, botB, flatR, flatG, flatB, y, h, &bgR, &bgG, &bgB);
+            const uint8_t *row = buf + (size_t)y * bytesPerRow;
+            for (int x = rx0; x < rx1; x++) {
+                uint8_t a = row[x * 4 + 3];
+                if (a < 238) continue;
+                float r, g, b;
+                unpremultiplyPixel(row + x * 4, &r, &g, &b, NULL);
+                borderTotal++;
+                if (perceptualDist255(r, g, b, bgR, bgG, bgB) <= 38.0f) {
+                    borderMatch++;
                 }
             }
         }
     }
 
+    float borderCoverage = (borderTotal > 0) ? ((float)borderMatch / (float)borderTotal) : 0.0f;
+    BOOL hasUniformBG = (borderCoverage >= 0.50f && periCnt > 0);
+
+    // 2. Connected-Component Flood-Fill Background Segmentation (seeded from outer icon perimeter)
+    // Protects interior white details inside colored shapes (Google Docs lines, YouTube play button,
+    // Safari compass needle) and protects Notes' yellow top bar while cleanly removing outer backgrounds!
+    uint8_t *bgState = (uint8_t *)calloc(pixelCount, sizeof(uint8_t));
+    float *fgMask = (float *)malloc(pixelCount * sizeof(float));
+    if (!bgState || !fgMask) {
+        if (bgState) free(bgState);
+        if (fgMask) free(fgMask);
+        CGContextRelease(ctx);
+        CGColorSpaceRelease(cs);
+        free(buf);
+        return image;
+    }
+
+    for (size_t i = 0; i < pixelCount; i++) {
+        fgMask[i] = 1.0f;
+    }
+
+    double bgSumR = 0.0, bgSumG = 0.0, bgSumB = 0.0;
+    int bgPixelCount = 0;
+
+    if (hasUniformBG) {
+        int32_t *queue = (int32_t *)malloc(pixelCount * sizeof(int32_t));
+        if (queue) {
+            int qHead = 0, qTail = 0;
+            float cxF = (float)(w - 1) * 0.5f;
+            float cyF = (float)(h - 1) * 0.5f;
+
+            // Identify outer boundary pixels (near image border or near squircle transparency)
+            for (int y = 0; y < h; y++) {
+                float bgR, bgG, bgB;
+                evalBgModel(isVertGrad, topR, topG, topB, botR, botG, botB, flatR, flatG, flatB, y, h, &bgR, &bgG, &bgB);
+                for (int x = 0; x < w; x++) {
+                    size_t idx = (size_t)y * (size_t)w + (size_t)x;
+                    uint8_t a = buf[idx * 4 + 3];
+                    if (a < 16) continue;
+
+                    BOOL isOuterEdge = (x <= 2 || x >= w - 3 || y <= 2 || y >= h - 3);
+                    if (!isOuterEdge) {
+                        // Check if within 2px of a transparent squircle pixel
+                        if (buf[((size_t)(y - 2) * (size_t)w + (size_t)x) * 4 + 3] < 24 ||
+                            buf[((size_t)(y + 2) * (size_t)w + (size_t)x) * 4 + 3] < 24 ||
+                            buf[((size_t)y * (size_t)w + (size_t)(x - 2)) * 4 + 3] < 24 ||
+                            buf[((size_t)y * (size_t)w + (size_t)(x + 2)) * 4 + 3] < 24) {
+                            isOuterEdge = YES;
+                        }
+                    }
+                    if (!isOuterEdge) continue;
+
+                    float r, g, b;
+                    unpremultiplyPixel(buf + idx * 4, &r, &g, &b, NULL);
+                    float d = perceptualDist255(r, g, b, bgR, bgG, bgB);
+                    BOOL seed = NO;
+
+                    if (a >= 235) {
+                        if (d <= 42.0f) {
+                            seed = YES;
+                        }
+                    } else {
+                        // Semi-transparent outer squircle edge: sample 3px inward toward center
+                        // so we seed anti-aliased bg edges without touching colorful edge headers (Notes)
+                        float dx = cxF - (float)x;
+                        float dy = cyF - (float)y;
+                        float len = sqrtf(dx * dx + dy * dy);
+                        if (len > 1.0f) {
+                            int ix = (int)roundf((float)x + (dx / len) * 3.0f);
+                            int iy = (int)roundf((float)y + (dy / len) * 3.0f);
+                            if (ix < 0) ix = 0; if (ix >= w) ix = w - 1;
+                            if (iy < 0) iy = 0; if (iy >= h) iy = h - 1;
+                            size_t iIdx = (size_t)iy * (size_t)w + (size_t)ix;
+                            if (buf[iIdx * 4 + 3] >= 200) {
+                                float ir, ig, ib, ibgR, ibgG, ibgB;
+                                unpremultiplyPixel(buf + iIdx * 4, &ir, &ig, &ib, NULL);
+                                evalBgModel(isVertGrad, topR, topG, topB, botR, botG, botB, flatR, flatG, flatB, iy, h, &ibgR, &ibgG, &ibgB);
+                                if (perceptualDist255(ir, ig, ib, ibgR, ibgG, ibgB) <= 44.0f) {
+                                    seed = YES;
+                                }
+                            }
+                        }
+                    }
+
+                    if (seed && bgState[idx] == 0) {
+                        bgState[idx] = 1;
+                        queue[qTail++] = (int32_t)idx;
+                    }
+                }
+            }
+
+            // BFS flood-fill through contiguous background pixels (4-connected)
+            const int dx4[4] = { -1, 1, 0, 0 };
+            const int dy4[4] = { 0, 0, -1, 1 };
+
+            while (qHead < qTail) {
+                int32_t cIdx = queue[qHead++];
+                int cx = cIdx % w;
+                int cy = cIdx / w;
+                float cr, cg, cb;
+                uint8_t ca;
+                unpremultiplyPixel(buf + (size_t)cIdx * 4, &cr, &cg, &cb, &ca);
+
+                for (int dir = 0; dir < 4; dir++) {
+                    int nx = cx + dx4[dir];
+                    int ny = cy + dy4[dir];
+                    if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
+                    int32_t nIdx = ny * w + nx;
+                    if (bgState[nIdx] != 0) continue;
+
+                    uint8_t na = buf[(size_t)nIdx * 4 + 3];
+                    if (na < 16) continue;
+
+                    float nr, ng, nb;
+                    unpremultiplyPixel(buf + (size_t)nIdx * 4, &nr, &ng, &nb, NULL);
+                    float bgR, bgG, bgB;
+                    evalBgModel(isVertGrad, topR, topG, topB, botR, botG, botB, flatR, flatG, flatB, ny, h, &bgR, &bgG, &bgB);
+
+                    float dModel = perceptualDist255(nr, ng, nb, bgR, bgG, bgB);
+                    float dStep = (ca >= 230 && na >= 230) ? perceptualDist255(nr, ng, nb, cr, cg, cb) : 0.0f;
+
+                    BOOL join = NO;
+                    if (dModel <= 34.0f) {
+                        join = YES;
+                    } else if (dModel <= 58.0f && dStep <= 15.0f) {
+                        join = YES;
+                    } else if (na < 225 && dModel <= 76.0f) {
+                        join = YES;
+                    }
+
+                    if (join) {
+                        bgState[nIdx] = 1;
+                        queue[qTail++] = nIdx;
+                    }
+                }
+            }
+
+            free(queue);
+
+            // Outer-rim halo killer: remove 1-3px light/white fringes on squircle edges
+            // when the inward pixel 3px closer to the center is confirmed background!
+            for (int y = 0; y < h; y++) {
+                float bgR, bgG, bgB;
+                evalBgModel(isVertGrad, topR, topG, topB, botR, botG, botB, flatR, flatG, flatB, y, h, &bgR, &bgG, &bgB);
+                for (int x = 0; x < w; x++) {
+                    size_t idx = (size_t)y * (size_t)w + (size_t)x;
+                    if (bgState[idx] == 1) continue;
+                    uint8_t a = buf[idx * 4 + 3];
+                    if (a < 16) continue;
+
+                    BOOL nearOuter = (x <= 3 || x >= w - 4 || y <= 3 || y >= h - 4 || a < 245);
+                    if (!nearOuter) {
+                        int y3a = y - 3 < 0 ? 0 : y - 3;
+                        int y3b = y + 3 >= h ? h - 1 : y + 3;
+                        int x3a = x - 3 < 0 ? 0 : x - 3;
+                        int x3b = x + 3 >= w ? w - 1 : x + 3;
+                        if (buf[((size_t)y3a * (size_t)w + (size_t)x) * 4 + 3] < 24 ||
+                            buf[((size_t)y3b * (size_t)w + (size_t)x) * 4 + 3] < 24 ||
+                            buf[((size_t)y * (size_t)w + (size_t)x3a) * 4 + 3] < 24 ||
+                            buf[((size_t)y * (size_t)w + (size_t)x3b) * 4 + 3] < 24) {
+                            nearOuter = YES;
+                        }
+                    }
+                    if (!nearOuter) continue;
+
+                    float dx = cxF - (float)x;
+                    float dy = cyF - (float)y;
+                    float len = sqrtf(dx * dx + dy * dy);
+                    if (len < 1.0f) continue;
+
+                    int ix = (int)roundf((float)x + (dx / len) * 3.5f);
+                    int iy = (int)roundf((float)y + (dy / len) * 3.5f);
+                    if (ix < 0) ix = 0; if (ix >= w) ix = w - 1;
+                    if (iy < 0) iy = 0; if (iy >= h) iy = h - 1;
+                    size_t iIdx = (size_t)iy * (size_t)w + (size_t)ix;
+
+                    if (bgState[iIdx] == 1) {
+                        float r, g, b;
+                        unpremultiplyPixel(buf + idx * 4, &r, &g, &b, NULL);
+                        float sat = rgbSat(r / 255.0f, g / 255.0f, b / 255.0f);
+                        float dModel = perceptualDist255(r, g, b, bgR, bgG, bgB);
+                        // Erase any neutral/white rim, anti-aliased edge, or mild gradient fringe
+                        if (a < 245 || sat < 0.34f || dModel <= 82.0f) {
+                            bgState[idx] = 1;
+                        }
+                    }
+                }
+            }
+
+            // Build smooth anti-aliased foreground mask ONLY along the 2px boundary touching background
+            for (int y = 0; y < h; y++) {
+                float bgR, bgG, bgB;
+                evalBgModel(isVertGrad, topR, topG, topB, botR, botG, botB, flatR, flatG, flatB, y, h, &bgR, &bgG, &bgB);
+                for (int x = 0; x < w; x++) {
+                    size_t idx = (size_t)y * (size_t)w + (size_t)x;
+                    uint8_t a = buf[idx * 4 + 3];
+                    if (a == 0) {
+                        fgMask[idx] = 0.0f;
+                        continue;
+                    }
+                    if (bgState[idx] == 1) {
+                        fgMask[idx] = 0.0f;
+                        if (a >= 230) {
+                            float r, g, b;
+                            unpremultiplyPixel(buf + idx * 4, &r, &g, &b, NULL);
+                            bgSumR += r;
+                            bgSumG += g;
+                            bgSumB += b;
+                            bgPixelCount++;
+                        }
+                        continue;
+                    }
+
+                    // Check if within 2px of background -> apply soft anti-aliased transition
+                    BOOL touchesBG = NO;
+                    for (int oy = -2; oy <= 2 && !touchesBG; oy++) {
+                        int ny = y + oy;
+                        if (ny < 0 || ny >= h) continue;
+                        for (int ox = -2; ox <= 2; ox++) {
+                            if (ox == 0 && oy == 0) continue;
+                            int nx = x + ox;
+                            if (nx < 0 || nx >= w) continue;
+                            if (bgState[(size_t)ny * (size_t)w + (size_t)nx] == 1) {
+                                touchesBG = YES;
+                                break;
+                            }
+                        }
+                    }
+
+                    if (touchesBG) {
+                        float r, g, b;
+                        unpremultiplyPixel(buf + idx * 4, &r, &g, &b, NULL);
+                        float d = perceptualDist255(r, g, b, bgR, bgG, bgB);
+                        fgMask[idx] = smoothstepf(14.0f, 50.0f, d);
+                    } else {
+                        // Deep interior pixel: 100% protected from background erasure!
+                        fgMask[idx] = 1.0f;
+                    }
+                }
+            }
+        }
+    }
+
+    // 3. Classify icon & gather foreground / luminance / tinted-tone statistics
+    CIIconMode mode = prefs.mode;
+    float *toneBuf = NULL;
+    if (mode == CIIconModeTinted) {
+        toneBuf = (float *)malloc(pixelCount * sizeof(float));
+    }
+
+    int opaqueCount = 0;
+    int fgCount = 0;
+    int colorFgCount = 0;
+    int interiorWhiteCount = 0;
+    double fgSatSum = 0.0;
+    double fgLumaSum = 0.0;
+
+    int allToneHist[64];
+    int fgToneHist[64];
+    memset(allToneHist, 0, sizeof(allToneHist));
+    memset(fgToneHist, 0, sizeof(fgToneHist));
+
+    for (size_t i = 0; i < pixelCount; i++) {
+        uint8_t a = buf[i * 4 + 3];
+        if (a < 24) {
+            if (toneBuf) toneBuf[i] = 0.0f;
+            continue;
+        }
+        float r255, g255, b255;
+        unpremultiplyPixel(buf + i * 4, &r255, &g255, &b255, NULL);
+        float r = r255 / 255.0f;
+        float g = g255 / 255.0f;
+        float b = b255 / 255.0f;
+        float lum = rgbLuma(r, g, b);
+        float sat = rgbSat(r, g, b);
+        opaqueCount++;
+
+        float tone = (toneBuf != NULL) ? computeTintedTone(r, g, b) : lum;
+        if (toneBuf) toneBuf[i] = tone;
+        int bin = (int)(tone * 63.0f);
+        if (bin < 0) bin = 0;
+        if (bin > 63) bin = 63;
+        allToneHist[bin]++;
+
+        if (!hasUniformBG || bgState[i] == 0) {
+            fgCount++;
+            fgSatSum += sat;
+            fgLumaSum += lum;
+            if (sat >= 0.25f && lum >= 0.14f) {
+                colorFgCount++;
+            }
+            if (sat < 0.16f && lum >= 0.72f) {
+                interiorWhiteCount++;
+            }
+            fgToneHist[bin]++;
+        }
+    }
+
+    float bgAreaFraction = (opaqueCount > 0) ? ((float)bgPixelCount / (float)opaqueCount) : 0.0f;
+    if (bgAreaFraction < 0.12f) {
+        hasUniformBG = NO;
+    }
+
+    float midBgR = (bgPixelCount > 0) ? (float)(bgSumR / bgPixelCount) / 255.0f : (flatR / 255.0f);
+    float midBgG = (bgPixelCount > 0) ? (float)(bgSumG / bgPixelCount) / 255.0f : (flatG / 255.0f);
+    float midBgB = (bgPixelCount > 0) ? (float)(bgSumB / bgPixelCount) / 255.0f : (flatB / 255.0f);
+    float bgLuma = rgbLuma(midBgR, midBgG, midBgB);
+    float bgSat = rgbSat(midBgR, midBgG, midBgB);
+
+    // Lower light-BG luma threshold to 0.44 so silver/metallic icons (Settings, Camera) are properly themed!
+    BOOL isLightBG = hasUniformBG && (bgSat < 0.24f && bgLuma >= 0.44f);
+    BOOL isColorBG = hasUniformBG && !isLightBG && (bgSat >= 0.22f && bgLuma >= 0.16f);
+    BOOL isDarkBG = hasUniformBG && !isLightBG && !isColorBG;
+
     float avgFgSat = (fgCount > 0) ? (float)(fgSatSum / fgCount) : 0.0f;
     float avgFgLuma = (fgCount > 0) ? (float)(fgLumaSum / fgCount) : 0.5f;
-    BOOL isAchromaticGlyph = (fgCount > 0 && avgFgSat < 0.24f);
+    float colorFgFraction = (fgCount > 0) ? ((float)colorFgCount / (float)fgCount) : 0.0f;
+    float interiorWhiteFraction = (fgCount > 0) ? ((float)interiorWhiteCount / (float)fgCount) : 0.0f;
 
-    // 5th and 95th percentile luminance for dynamic range normalization in Tinted mode
-    float p05 = 0.05f, p95 = 0.95f;
-    if (opaqueCount > 0) {
+    // Achromatic foreground detection:
+    // - On Light/Silver BG: Settings, Camera, Calendar (black digits + tiny red day), Uber
+    //   (keeps Google Docs, Safari, YouTube, Photos, Notes in colorful-foreground mode so white details stay white!)
+    // - On Color BG: App Store, Messages, Mail, Phone, Spotify (single white glyph -> vibrant brand glyph!)
+    BOOL isAchromaticGlyph = NO;
+    if (isLightBG) {
+        isAchromaticGlyph = (fgCount > 0 && avgFgSat < 0.26f && colorFgFraction < 0.32f);
+    } else if (isColorBG) {
+        isAchromaticGlyph = (fgCount > 0 && avgFgSat < 0.24f && colorFgFraction < 0.20f);
+    }
+
+    // Special dark-frame + bright white circular dial detection (iOS Clock icon!)
+    BOOL isDarkWithWhiteDial = (isDarkBG && interiorWhiteFraction >= 0.28f && avgFgSat < 0.20f);
+
+    // Compute 5th-95th percentile tone span for Tinted mode dynamic range normalization
+    float p05 = 0.08f, p95 = 0.92f;
+    const int *activeHist = (hasUniformBG && fgCount > 16) ? fgToneHist : allToneHist;
+    int activeTotal = (hasUniformBG && fgCount > 16) ? fgCount : opaqueCount;
+    if (activeTotal > 0) {
         int acc = 0;
-        int t05 = (int)(opaqueCount * 0.05f);
-        int t95 = (int)(opaqueCount * 0.95f);
+        int t05 = (int)(activeTotal * 0.05f);
+        int t95 = (int)(activeTotal * 0.95f);
         BOOL got05 = NO;
         for (int i = 0; i < 64; i++) {
-            acc += lumHist[i];
+            acc += activeHist[i];
             if (!got05 && acc >= t05) {
                 p05 = (float)i / 63.0f;
                 got05 = YES;
@@ -415,10 +891,10 @@ static void findDominantColor(const uint8_t *rgba, int w, int h,
             }
         }
     }
-    float lumSpan = fmaxf(p95 - p05, 0.20f);
+    float rawToneSpan = p95 - p05;
+    float toneSpan = fmaxf(rawToneSpan, 0.22f);
 
     // Resolve preferences
-    CIIconMode mode = prefs.mode;
     float darkness = (float)prefs.darknessIntensity;
     float tintStrength = (float)prefs.tintStrength;
     BOOL darkenComplex = prefs.darkenComplexIcons;
@@ -430,21 +906,21 @@ static void findDominantColor(const uint8_t *rgba, int w, int h,
     float tG = (float)tgCG;
     float tB = (float)tbCG;
 
-    // 3. Transform every pixel
+    // 4. Transform every pixel
     for (int y = 0; y < h; y++) {
         float ty = (h > 1) ? ((float)y / (float)(h - 1)) : 0.0f;
-        float bgR255 = lerpf(topR, botR, ty);
-        float bgG255 = lerpf(topG, botG, ty);
-        float bgB255 = lerpf(topB, botB, ty);
+        float bgR255, bgG255, bgB255;
+        evalBgModel(isVertGrad, topR, topG, topB, botR, botG, botB, flatR, flatG, flatB, y, h, &bgR255, &bgG255, &bgB255);
         float bgR = bgR255 / 255.0f;
         float bgG = bgG255 / 255.0f;
         float bgB = bgB255 / 255.0f;
 
-        // iOS 18 obsidian dark tile gradient (top #2C2C30 -> bottom #131316)
-        float darkScale = lerpf(1.28f, 0.92f, darkness);
-        float tileR = clampf01(lerpf(0.173f, 0.075f, ty) * darkScale);
-        float tileG = clampf01(lerpf(0.173f, 0.075f, ty) * darkScale);
-        float tileB = clampf01(lerpf(0.188f, 0.086f, ty) * darkScale);
+        // iOS 18 obsidian dark tile gradient (top #2B2B30 -> bottom #121216)
+        float darkScale = lerpf(1.26f, 0.92f, darkness);
+        float tileR = clampf01(lerpf(0.172f, 0.072f, ty) * darkScale);
+        float tileG = clampf01(lerpf(0.172f, 0.072f, ty) * darkScale);
+        float tileB = clampf01(lerpf(0.188f, 0.084f, ty) * darkScale);
+        float tileLuma = rgbLuma(tileR, tileG, tileB);
 
         if (mode == CIIconModeDark && isColorBG && subtleGlow) {
             tileR = clampf01(lerpf(tileR, bgR * 0.26f, 0.22f));
@@ -453,11 +929,11 @@ static void findDominantColor(const uint8_t *rgba, int w, int h,
         }
 
         // Tinted dark tile gradient
-        float tTileR = clampf01(lerpf(0.125f, 0.055f, ty) * 0.58f + tR * lerpf(0.15f, 0.07f, ty));
-        float tTileG = clampf01(lerpf(0.125f, 0.055f, ty) * 0.58f + tG * lerpf(0.15f, 0.07f, ty));
-        float tTileB = clampf01(lerpf(0.140f, 0.065f, ty) * 0.58f + tB * lerpf(0.15f, 0.07f, ty));
+        float tTileR = clampf01(lerpf(0.115f, 0.050f, ty) * 0.56f + tR * lerpf(0.14f, 0.065f, ty));
+        float tTileG = clampf01(lerpf(0.115f, 0.050f, ty) * 0.56f + tG * lerpf(0.14f, 0.065f, ty));
+        float tTileB = clampf01(lerpf(0.130f, 0.060f, ty) * 0.56f + tB * lerpf(0.14f, 0.065f, ty));
 
-        // Vibrant brand color for Color-BG -> Dark-Tile glyph swap (e.g. App Store, Messages, Spotify)
+        // Vibrant brand color for Color-BG -> Dark-Tile glyph swap (App Store, Messages, Spotify)
         float brandR = bgR, brandG = bgG, brandB = bgB;
         if (isColorBG) {
             float bh, bs, bv;
@@ -469,16 +945,18 @@ static void findDominantColor(const uint8_t *rgba, int w, int h,
 
         uint8_t *row = buf + (size_t)y * bytesPerRow;
         for (int x = 0; x < w; x++) {
+            size_t idx = (size_t)y * (size_t)w + (size_t)x;
             uint8_t a = row[x * 4 + 3];
             if (a == 0) continue;
 
-            float invA = 255.0f / (float)a;
-            float r255 = fminf(255.0f, row[x * 4 + 0] * invA);
-            float g255 = fminf(255.0f, row[x * 4 + 1] * invA);
-            float b255 = fminf(255.0f, row[x * 4 + 2] * invA);
+            float r255, g255, b255;
+            unpremultiplyPixel(row + x * 4, &r255, &g255, &b255, NULL);
             float r = r255 / 255.0f;
             float g = g255 / 255.0f;
             float b = b255 / 255.0f;
+            float lum = rgbLuma(r, g, b);
+            float sat = rgbSat(r, g, b);
+            float fgA = hasUniformBG ? fgMask[idx] : 1.0f;
 
             float outR = r, outG = g, outB = b;
 
@@ -489,72 +967,97 @@ static void findDominantColor(const uint8_t *rgba, int w, int h,
                 outB = clampf01(b * dim);
             } else if (mode == CIIconModeDark) {
                 if (isLightBG) {
-                    float d = perceptualDist255(r255, g255, b255, bgR255, bgG255, bgB255);
-                    float fgAlpha = smoothstepf(15.0f, 52.0f, d);
-                    float fgR = r, fgG = g, fgB = b;
-                    float sat = rgbSat(r, g, b);
-                    float lum = rgbLuma(r, g, b);
-
-                    if (sat < 0.18f && lum < 0.52f) {
-                        // Neutral dark strokes (Calendar numbers, Notes lines, black logos) -> luminous light gray/white
-                        float invLum = clampf01(0.93f - lum * 0.72f);
-                        fgR = fgG = fgB = invLum;
-                    } else if (sat < 0.16f) {
-                        // Light neutral foreground accents (e.g. subtle gray rings)
-                        float adj = clampf01(lum * 0.85f);
-                        fgR = fgG = fgB = adj;
-                    } else {
-                        // Vibrant colorful glyph -> keep brand color & pop slightly on dark glass
-                        float fh, fs, fv;
-                        rgbToHsv(r, g, b, &fh, &fs, &fv);
-                        fs = clampf01(fs * 1.08f);
-                        fv = clampf01(fmaxf(fv, 0.45f) * 1.06f);
-                        hsvToRgb(fh, fs, fv, &fgR, &fgG, &fgB);
-                    }
-
-                    outR = lerpf(tileR, fgR, fgAlpha);
-                    outG = lerpf(tileG, fgG, fgAlpha);
-                    outB = lerpf(tileB, fgB, fgAlpha);
-                } else if (isColorBG) {
-                    float d = perceptualDist255(r255, g255, b255, bgR255, bgG255, bgB255);
-                    float fgAlpha = smoothstepf(18.0f, 56.0f, d);
-
                     float fgR = r, fgG = g, fgB = b;
                     if (isAchromaticGlyph) {
-                        // iOS 18 Color-BG swap: dark tile + vibrant original brand-colored glyph!
-                        float lum = rgbLuma(r, g, b);
+                        // Settings, Camera, Calendar, monochrome icons:
+                        // Preserve small colored accents (Calendar red day, Camera yellow dot),
+                        // smoothly invert neutral tones so dark gears/digits shine silver/white
+                        // and inner light-gray/white recesses become deep dark gunmetal/obsidian!
+                        if (sat >= 0.24f) {
+                            float fh, fs, fv;
+                            rgbToHsv(r, g, b, &fh, &fs, &fv);
+                            fs = clampf01(fs * 1.08f);
+                            fv = clampf01(fmaxf(fv, 0.48f) * 1.06f);
+                            hsvToRgb(fh, fs, fv, &fgR, &fgG, &fgB);
+                        } else {
+                            float inv = clampf01(1.0f - lum);
+                            float curved = inv * inv * (3.0f - 2.0f * inv);
+                            float outLum = lerpf(tileLuma, 0.91f, curved);
+                            fgR = outLum;
+                            fgG = outLum;
+                            fgB = clampf01(outLum + 0.012f * curved);
+                        }
+                    } else {
+                        // Colorful foreground on light BG (Google Docs, Safari, Photos, YouTube, Notes):
+                        // - Dark neutral ink/strokes invert to bright white/silver
+                        // - Interior white/light neutral details (Google Docs lines, YouTube play triangle,
+                        //   Safari white compass needle half) STAY CRISP WHITE!
+                        // - Colorful elements stay vibrant with dark-glass pop!
+                        if (sat < 0.18f && lum < 0.46f) {
+                            float invLum = clampf01(0.90f - lum * 0.72f);
+                            fgR = fgG = fgB = invLum;
+                        } else if (sat < 0.18f) {
+                            float crisp = clampf01(lum * 0.96f);
+                            fgR = fgG = fgB = crisp;
+                        } else {
+                            float fh, fs, fv;
+                            rgbToHsv(r, g, b, &fh, &fs, &fv);
+                            fs = clampf01(fs * 1.08f);
+                            fv = clampf01(fmaxf(fv, 0.46f) * 1.06f);
+                            hsvToRgb(fh, fs, fv, &fgR, &fgG, &fgB);
+                        }
+                    }
+                    outR = lerpf(tileR, fgR, fgA);
+                    outG = lerpf(tileG, fgG, fgA);
+                    outB = lerpf(tileB, fgB, fgA);
+                } else if (isColorBG) {
+                    float fgR = r, fgG = g, fgB = b;
+                    if (isAchromaticGlyph) {
                         float shade = (avgFgLuma >= 0.45f)
-                            ? clampf01(0.65f + 0.35f * lum)
-                            : clampf01(0.65f + 0.35f * (1.0f - lum));
+                            ? clampf01(0.66f + 0.34f * lum)
+                            : clampf01(0.66f + 0.34f * (1.0f - lum));
                         fgR = clampf01(brandR * shade);
                         fgG = clampf01(brandG * shade);
                         fgB = clampf01(brandB * shade);
                     } else {
-                        // Multi-colored foreground on colored background
-                        float sat = rgbSat(r, g, b);
-                        float lum = rgbLuma(r, g, b);
-                        if (sat < 0.18f && lum < 0.35f) {
+                        if (sat < 0.18f && lum < 0.36f) {
                             float invLum = clampf01(0.90f - lum * 0.65f);
                             fgR = fgG = fgB = invLum;
+                        } else if (sat < 0.18f) {
+                            fgR = fgG = fgB = clampf01(lum * 0.96f);
                         } else {
                             float fh, fs, fv;
                             rgbToHsv(r, g, b, &fh, &fs, &fv);
-                            fv = clampf01(fmaxf(fv, 0.50f) * 1.05f);
+                            fv = clampf01(fmaxf(fv, 0.48f) * 1.05f);
                             hsvToRgb(fh, fs, fv, &fgR, &fgG, &fgB);
                         }
                     }
-
-                    outR = lerpf(tileR, fgR, fgAlpha);
-                    outG = lerpf(tileG, fgG, fgAlpha);
-                    outB = lerpf(tileB, fgB, fgAlpha);
+                    outR = lerpf(tileR, fgR, fgA);
+                    outG = lerpf(tileG, fgG, fgA);
+                    outB = lerpf(tileB, fgB, fgA);
+                } else if (isDarkWithWhiteDial) {
+                    // iOS Clock icon: keep dark outer frame, turn white circular dial dark graphite
+                    // and invert black hour numerals to crisp white!
+                    if (fgA < 0.05f) {
+                        outR = clampf01(r * 0.85f);
+                        outG = clampf01(g * 0.85f);
+                        outB = clampf01(b * 0.85f);
+                    } else if (sat < 0.18f) {
+                        float inv = clampf01(1.0f - lum);
+                        float curved = inv * inv * (3.0f - 2.0f * inv);
+                        float dialLum = lerpf(0.145f, 0.93f, curved);
+                        outR = lerpf(r * 0.85f, dialLum, fgA);
+                        outG = lerpf(g * 0.85f, dialLum, fgA);
+                        outB = lerpf(b * 0.85f, clampf01(dialLum + 0.01f), fgA);
+                    } else {
+                        outR = r; outG = g; outB = b;
+                    }
                 } else if (isDarkBG) {
-                    // Already dark icon -> preserve with gentle polish
                     float dim = lerpf(1.0f, 0.94f, darkness);
                     outR = clampf01(r * dim);
                     outG = clampf01(g * dim);
                     outB = clampf01(b * dim);
                 } else {
-                    // Complex artwork / games -> tasteful iOS 18 adaptive dim
                     if (darkenComplex) {
                         float dim = 1.0f - 0.22f * darkness;
                         outR = clampf01(powf(r, 1.08f) * dim);
@@ -563,46 +1066,93 @@ static void findDominantColor(const uint8_t *rgba, int w, int h,
                     }
                 }
             } else if (mode == CIIconModeTinted) {
-                float lum = rgbLuma(r, g, b);
-                if (isLightBG || isColorBG) {
-                    float d = perceptualDist255(r255, g255, b255, bgR255, bgG255, bgB255);
-                    float fgAlpha = smoothstepf(16.0f, 54.0f, d);
+                float tintedR = tTileR, tintedG = tTileG, tintedB = tTileB;
 
-                    // Preserve internal shading/highlights of the glyph
-                    float detail = isLightBG
-                        ? clampf01(0.70f + 0.30f * (1.0f - fabsf(lum - 0.45f)))
-                        : clampf01(0.68f + 0.32f * lum);
-                    float hi = smoothstepf(0.75f, 1.0f, detail) * 0.22f;
+                if (isColorBG && isAchromaticGlyph) {
+                    // Single white/gray glyph on colored BG -> vivid full tint color on dark tinted tile
+                    float detail = clampf01(0.76f + 0.24f * lum);
+                    float hi = smoothstepf(0.84f, 1.0f, detail) * 0.22f;
                     float fgR = clampf01(lerpf(tR * detail, 1.0f, hi));
                     float fgG = clampf01(lerpf(tG * detail, 1.0f, hi));
                     float fgB = clampf01(lerpf(tB * detail, 1.0f, hi));
-
-                    float tintedR = lerpf(tTileR, fgR, fgAlpha);
-                    float tintedG = lerpf(tTileG, fgG, fgAlpha);
-                    float tintedB = lerpf(tTileB, fgB, fgAlpha);
-
-                    outR = lerpf(r * 0.80f, tintedR, tintStrength);
-                    outG = lerpf(g * 0.80f, tintedG, tintStrength);
-                    outB = lerpf(b * 0.80f, tintedB, tintStrength);
-                } else {
-                    // Dark BG or complex artwork -> iOS 18 3-stop luminosity duotone tint
-                    float nl = clampf01((lum - p05) / lumSpan);
-                    float tintedR, tintedG, tintedB;
-                    if (nl <= 0.72f) {
-                        float k = nl / 0.72f;
-                        tintedR = lerpf(tTileR, tR, k);
-                        tintedG = lerpf(tTileG, tG, k);
-                        tintedB = lerpf(tTileB, tB, k);
+                    tintedR = lerpf(tTileR, fgR, fgA);
+                    tintedG = lerpf(tTileG, fgG, fgA);
+                    tintedB = lerpf(tTileB, fgB, fgA);
+                } else if ((isLightBG && isAchromaticGlyph) || isDarkWithWhiteDial) {
+                    // Settings, Camera, Calendar, Clock -> crisp inverted tonal depth
+                    float fgR, fgG, fgB;
+                    if (sat >= 0.24f) {
+                        // Small colored accent (e.g. Calendar red weekday) -> bright highlight tint
+                        mapTintRamp(0.84f, tR, tG, tB, &fgR, &fgG, &fgB);
                     } else {
-                        float k = (nl - 0.72f) / 0.28f;
-                        tintedR = lerpf(tR, lerpf(tR, 1.0f, 0.32f), k);
-                        tintedG = lerpf(tG, lerpf(tG, 1.0f, 0.32f), k);
-                        tintedB = lerpf(tB, lerpf(tB, 1.0f, 0.32f), k);
+                        float inv = clampf01(1.0f - lum);
+                        float curved = inv * inv * (3.0f - 2.0f * inv);
+                        if (curved < 0.06f) {
+                            fgR = tTileR;
+                            fgG = tTileG;
+                            fgB = tTileB;
+                        } else {
+                            mapTintRamp(clampf01(curved * 0.86f), tR, tG, tB, &fgR, &fgG, &fgB);
+                        }
                     }
-                    outR = lerpf(r, tintedR, tintStrength);
-                    outG = lerpf(g, tintedG, tintStrength);
-                    outB = lerpf(b, tintedB, tintStrength);
+                    tintedR = lerpf(tTileR, fgR, fgA);
+                    tintedG = lerpf(tTileG, fgG, fgA);
+                    tintedB = lerpf(tTileB, fgB, fgA);
+                } else {
+                    // Multi-colored foregrounds (Photos, Safari, Google Docs, YouTube, Notes, Games):
+                    // Hue-separated perceptual tone + local 2px layer-boundary contrast + 3-stop tint ramp!
+                    float tone = toneBuf ? toneBuf[idx] : computeTintedTone(r, g, b);
+
+                    // Local unsharp / petal & needle edge relief
+                    float localBoost = 0.0f;
+                    if (toneBuf && x >= 2 && x < w - 2 && y >= 2 && y < h - 2) {
+                        float sumNb = 0.0f;
+                        int cntNb = 0;
+                        int nxArr[4] = { x - 2, x + 2, x, x };
+                        int nyArr[4] = { y, y, y - 2, y + 2 };
+                        for (int k = 0; k < 4; k++) {
+                            size_t nIdx = (size_t)nyArr[k] * (size_t)w + (size_t)nxArr[k];
+                            if (buf[nIdx * 4 + 3] >= 64 && (!hasUniformBG || bgState[nIdx] == 0)) {
+                                sumNb += toneBuf[nIdx];
+                                cntNb++;
+                            }
+                        }
+                        if (cntNb > 0) {
+                            float delta = tone - (sumNb / (float)cntNb);
+                            localBoost = fmaxf(-0.11f, fminf(0.11f, delta * 0.65f));
+                        }
+                    }
+
+                    float nt = clampf01((tone - p05) / toneSpan + localBoost);
+
+                    // Guard against flat single-color foregrounds turning dark when rawToneSpan is tiny
+                    if (hasUniformBG && rawToneSpan < 0.18f) {
+                        float flatBlend = smoothstepf(0.05f, 0.18f, rawToneSpan);
+                        nt = lerpf(0.62f, nt, flatBlend);
+                    }
+
+                    // Keep near-pure white interior symbols (Safari white needle half, Google Docs lines) luminous!
+                    if (hasUniformBG && sat < 0.14f && lum >= 0.88f) {
+                        nt = fmaxf(nt, 0.94f);
+                    }
+
+                    float fgR, fgG, fgB;
+                    mapTintRamp(nt, tR, tG, tB, &fgR, &fgG, &fgB);
+
+                    if (hasUniformBG) {
+                        tintedR = lerpf(tTileR, fgR, fgA);
+                        tintedG = lerpf(tTileG, fgG, fgA);
+                        tintedB = lerpf(tTileB, fgB, fgA);
+                    } else {
+                        tintedR = lerpf(tTileR, fgR, smoothstepf(0.0f, 0.14f, nt) * 0.85f + 0.15f);
+                        tintedG = lerpf(tTileG, fgG, smoothstepf(0.0f, 0.14f, nt) * 0.85f + 0.15f);
+                        tintedB = lerpf(tTileB, fgB, smoothstepf(0.0f, 0.14f, nt) * 0.85f + 0.15f);
+                    }
                 }
+
+                outR = lerpf(r * 0.82f, tintedR, tintStrength);
+                outG = lerpf(g * 0.82f, tintedG, tintStrength);
+                outB = lerpf(b * 0.82f, tintedB, tintStrength);
             }
 
             // Re-premultiply by original alpha so iOS squircle edges stay pixel-perfect
@@ -613,6 +1163,10 @@ static void findDominantColor(const uint8_t *rgba, int w, int h,
             row[x * 4 + 3] = a;
         }
     }
+
+    if (toneBuf) free(toneBuf);
+    free(bgState);
+    free(fgMask);
 
     CGImageRef outCG = CGBitmapContextCreateImage(ctx);
     CGContextRelease(ctx);
@@ -625,6 +1179,10 @@ static void findDominantColor(const uint8_t *rgba, int w, int h,
 
     UIImage *result = [UIImage imageWithCGImage:outCG scale:image.scale orientation:image.imageOrientation];
     CGImageRelease(outCG);
+
+    if (needsSquircleMask) {
+        result = CIApplyContinuousSquircleMask(result);
+    }
 
     [self _markImageProcessed:result forRevision:rev];
 

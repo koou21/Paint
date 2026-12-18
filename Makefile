@@ -7,7 +7,7 @@ include $(THEOS)/makefiles/common.mk
 
 TWEAK_NAME = Paint
 
-Paint_FILES = src/Tweak.xm src/CIPreferences.m src/CIconProcessor.m
+Paint_FILES = src/Tweak.xm src/CIPreferences.m src/CIconProcessor.m src/CIColorBarView.m src/CIHomeEditor.m
 Paint_CFLAGS = -fobjc-arc -Iheaders -Isrc
 Paint_FRAMEWORKS = UIKit Foundation CoreFoundation CoreGraphics QuartzCore
 
